@@ -49,7 +49,7 @@ yarn start
 - 飞书配置：`FEISHU_BOT_OPEN_ID`；图片限制可用 `FEISHU_MAX_IMAGE_BYTES` 调整，默认 8 MB
 - 图片模型：模型支持视觉时设置 `PI_MODEL_VISION=true`
 - Secret：`PI_MODEL_API_KEY`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`
-- 数据目录：建议设置 `XIAOBEN_DATA_DIR=/tmp/app/xiaoben-runtime`；Agent Project 本地磁盘是临时存储
+- 数据目录：当前 Runtime 实例挂载了 `/data` 持久卷，设置 `XIAOBEN_DATA_DIR=/data/xiaoben-runtime`
 - Skill 目录：镜像内默认 `/app/skills`；需要覆盖时设置 `XIAOBEN_SKILLS_DIR`
 
 运行时数据目录结构：
@@ -64,7 +64,7 @@ yarn start
 └── workspaces/  # 各会话工作目录
 ```
 
-Runtime 的环境变量和 Secret 由平台在实例启动时注入，不需要登录容器手工设置。Agent Project 本地磁盘不保证跨实例保留，正式共享记忆需要后续迁移到外部持久存储。
+Runtime 的环境变量和 Secret 由平台在实例启动时注入，不需要登录容器手工设置。当前实例的 `/data` 会跨重启和版本发布保留；重新创建实例或多副本共享时，仍需迁移到外部持久存储。
 
 ## 目前边界
 
