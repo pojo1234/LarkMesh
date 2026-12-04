@@ -1,0 +1,4 @@
+{
+  "runtime": "nodejs",
+  "start": ["node", "--import", "tsx", "src/app.ts"]
+}

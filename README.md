@@ -17,15 +17,14 @@
 
 ## 本地运行
 
-要求 Node.js 22.19+。
+要求 Node.js 22.12+，与 Agent Project 标准 Runtime 一致。
 
 ```bash
 cp .env.example .env
-npm ci
-npm run check
+yarn install --frozen-lockfile
+yarn run check
 set -a; source .env; set +a
-npm run build
-npm start
+yarn start
 ```
 
 未启用 Pi/飞书时服务仍可启动，便于验证 `/health` 和数据目录；飞书联调需要同时启用两者并填写相应配置。
@@ -36,16 +35,13 @@ npm start
 
 | 项目 | 值 |
 |---|---|
-| 镜像 | 使用仓库 `Dockerfile` 构建 |
-| 启动入口 | `npm start` |
+| 镜像 | Agent Project 中心构建 |
+| 启动入口 | `agent-project.json` |
 | 服务端口 | `8080` |
 | 健康检查 | `GET /health` |
-| 持久化目录 | `/data/project/xiaoben-runtime` |
 | 实例数 | `1` |
 
-镜像默认执行 `npm start`；如果平台需要显式填写启动命令，也填写 `npm start`。
-
-Agent Pod 中由 `make start` 先编译 TypeScript，再启动服务；`beta` 和 `master` 分支分别生成测试和正式镜像。
+创建 `vX.Y.Z` Git Tag 后，中心构建会生成对应的 `X.Y.Z` 镜像。
 
 环境变量放 Runtime 配置，密钥放 Secret：
 
@@ -53,13 +49,13 @@ Agent Pod 中由 `make start` 先编译 TypeScript，再启动服务；`beta` �
 - 飞书配置：`FEISHU_BOT_OPEN_ID`；图片限制可用 `FEISHU_MAX_IMAGE_BYTES` 调整，默认 8 MB
 - 图片模型：模型支持视觉时设置 `PI_MODEL_VISION=true`
 - Secret：`PI_MODEL_API_KEY`、`FEISHU_APP_ID`、`FEISHU_APP_SECRET`
-- 数据目录：`XIAOBEN_DATA_DIR=/data/project/xiaoben-runtime`
+- 数据目录：建议设置 `XIAOBEN_DATA_DIR=/tmp/app/xiaoben-runtime`；Agent Project 本地磁盘是临时存储
 - Skill 目录：镜像内默认 `/app/skills`；需要覆盖时设置 `XIAOBEN_SKILLS_DIR`
 
-持久盘内容：
+运行时数据目录结构：
 
 ```text
-/data/project/xiaoben-runtime/
+.data/
 ├── bindings/    # 飞书会话到 Pi session 的绑定
 ├── dedup/       # 已接收飞书 message_id
 ├── memory/      # 全局共享 Markdown 记忆
@@ -68,7 +64,7 @@ Agent Pod 中由 `make start` 先编译 TypeScript，再启动服务；`beta` �
 └── workspaces/  # 各会话工作目录
 ```
 
-Runtime 的环境变量和 Secret 由平台在 Pod 启动时注入，不需要登录容器手工设置。发布新镜像不会依赖个人机器环境；只要仍挂载同一持久盘，上述状态可以跨进程和 Pod 重启保留。
+Runtime 的环境变量和 Secret 由平台在实例启动时注入，不需要登录容器手工设置。Agent Project 本地磁盘不保证跨实例保留，正式共享记忆需要后续迁移到外部持久存储。
 
 ## 目前边界
 

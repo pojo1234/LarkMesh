@@ -4,22 +4,23 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/src/app.js",
+    "start": "node --import tsx src/app.ts",
     "dev": "tsx watch src/app.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "check": "npm run build && npm test"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@larksuiteoapi/node-sdk": "1.77.0"
+    "@earendil-works/pi-coding-agent": "0.74.0",
+    "@larksuiteoapi/node-sdk": "1.77.0",
+    "tsx": "4.20.6"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
-    "tsx": "4.20.6",
     "typescript": "5.9.3"
-  }
+  },
+  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }

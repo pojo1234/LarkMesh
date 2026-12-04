@@ -1,18 +1,18 @@
 stages:
   - image
 
-trigger_agent_hub_build:
+build_agent_project:
   stage: image
   rules:
-    - if: '$CI_COMMIT_BRANCH == "master" || $CI_COMMIT_BRANCH == "beta"'
+    - if: '$CI_COMMIT_TAG =~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
     - when: never
   trigger:
-    project: fe/agent-hub-build
+    project: yzclaw/agent-project-build
     branch: main
     strategy: depend
   variables:
-    AGENT_POD_IMAGE_BUILD: "true"
+    AGENT_PROJECT_BUILD: "true"
+    AGENT_PROJECT_NAME: "xiaoben-runtime"
     SOURCE_PROJECT_PATH: "$CI_PROJECT_PATH"
-    SOURCE_PROJECT_NAME: "$CI_PROJECT_NAME"
     SOURCE_COMMIT_SHA: "$CI_COMMIT_SHA"
-    SOURCE_BRANCH: "$CI_COMMIT_BRANCH"
+    SOURCE_TAG: "$CI_COMMIT_TAG"

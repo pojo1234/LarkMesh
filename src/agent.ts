@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import {
+  AuthStorage,
   createAgentSession,
   DefaultResourceLoader,
-  ModelRuntime,
+  ModelRegistry,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -74,7 +75,7 @@ export class DisabledAgent implements AgentRuntime {
 }
 
 export class PiAgent implements AgentRuntime {
-  private runtime?: Promise<ModelRuntime>;
+  private registry?: Promise<ModelRegistry>;
   readonly supportsImages: boolean;
 
   constructor(
@@ -86,8 +87,8 @@ export class PiAgent implements AgentRuntime {
   }
 
   async run(scopeId: string, sessionFile: string | undefined, prompt: string): Promise<AgentTurn> {
-    const runtime = await (this.runtime ??= this.createRuntime());
-    const model = runtime.getModel(this.config.provider, this.config.modelId!);
+    const registry = await (this.registry ??= this.createRegistry());
+    const model = registry.find(this.config.provider, this.config.modelId!);
     if (!model) throw new Error(`模型不存在: ${this.config.provider}/${this.config.modelId}`);
     const sessionDir = join(this.paths.sessions, scopeId);
     const cwd = join(this.paths.workspaces, scopeId);
@@ -101,7 +102,7 @@ export class PiAgent implements AgentRuntime {
     const { session } = await createAgentSession({
       cwd,
       agentDir: this.paths.piAgent,
-      modelRuntime: runtime,
+      modelRegistry: registry,
       model,
       thinkingLevel: this.config.thinkingLevel,
       noTools: "all",
@@ -121,8 +122,8 @@ export class PiAgent implements AgentRuntime {
 
   async analyzeImage(image: PromptImage, request: string): Promise<string> {
     if (!this.supportsImages) throw new Error("当前模型未启用图片能力");
-    const runtime = await (this.runtime ??= this.createRuntime());
-    const model = runtime.getModel(this.config.provider, this.config.modelId!);
+    const registry = await (this.registry ??= this.createRegistry());
+    const model = registry.find(this.config.provider, this.config.modelId!);
     if (!model) throw new Error(`模型不存在: ${this.config.provider}/${this.config.modelId}`);
     const cwd = this.paths.workspaces;
     const settingsManager = SettingsManager.inMemory({
@@ -132,7 +133,7 @@ export class PiAgent implements AgentRuntime {
     const { session } = await createAgentSession({
       cwd,
       agentDir: this.paths.piAgent,
-      modelRuntime: runtime,
+      modelRegistry: registry,
       model,
       thinkingLevel: this.config.thinkingLevel,
       noTools: "all",
@@ -154,14 +155,13 @@ export class PiAgent implements AgentRuntime {
     }
   }
 
-  private async createRuntime(): Promise<ModelRuntime> {
+  private async createRegistry(): Promise<ModelRegistry> {
     const modelsPath = join(this.paths.piAgent, "models.json");
     await atomicWrite(modelsPath, JSON.stringify({
       providers: {
         [this.config.provider]: {
           baseUrl: this.config.baseUrl,
           api: this.config.api,
-          apiKey: "$PI_MODEL_API_KEY",
           models: [{
             id: this.config.modelId,
             input: this.config.vision ? ["text", "image"] : ["text"],
@@ -169,8 +169,11 @@ export class PiAgent implements AgentRuntime {
         },
       },
     }, null, 2));
-    const runtime = await ModelRuntime.create({ modelsPath, allowModelNetwork: false });
-    await runtime.setRuntimeApiKey(this.config.provider, this.config.apiKey!);
-    return runtime;
+    const authStorage = AuthStorage.inMemory();
+    authStorage.setRuntimeApiKey(this.config.provider, this.config.apiKey!);
+    const registry = ModelRegistry.create(authStorage, modelsPath);
+    const loadError = registry.getError();
+    if (loadError) throw new Error(`模型配置加载失败: ${loadError}`);
+    return registry;
   }
 }
