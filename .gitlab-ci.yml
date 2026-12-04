@@ -1,0 +1,18 @@
+stages:
+  - image
+
+trigger_agent_hub_build:
+  stage: image
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master" || $CI_COMMIT_BRANCH == "beta"'
+    - when: never
+  trigger:
+    project: fe/agent-hub-build
+    branch: main
+    strategy: depend
+  variables:
+    AGENT_POD_IMAGE_BUILD: "true"
+    SOURCE_PROJECT_PATH: "$CI_PROJECT_PATH"
+    SOURCE_PROJECT_NAME: "$CI_PROJECT_NAME"
+    SOURCE_COMMIT_SHA: "$CI_COMMIT_SHA"
+    SOURCE_BRANCH: "$CI_COMMIT_BRANCH"
