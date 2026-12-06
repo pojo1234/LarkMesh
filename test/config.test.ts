@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadConfig } from "../src/config.js";
 
-test("requires the bot open ID when Feishu is enabled", () => {
-  assert.throws(
+test("requires only app credentials when Feishu is enabled", () => {
+  assert.doesNotThrow(
     () => loadConfig({ FEISHU_ENABLED: "true", FEISHU_APP_ID: "cli_a", FEISHU_APP_SECRET: "secret" }),
-    /FEISHU_BOT_OPEN_ID/,
+  );
+  assert.throws(
+    () => loadConfig({ FEISHU_ENABLED: "true", FEISHU_APP_ID: "cli_a" }),
+    /FEISHU_APP_SECRET/,
   );
 });
 

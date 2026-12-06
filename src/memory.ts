@@ -1,16 +1,53 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, readdir } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { atomicWrite } from "./storage.js";
+
+export type MemoryKind = "daily" | "durable";
+
+export interface MemorySource {
+  platform: "feishu";
+  messageId: string;
+  chatId: string;
+  chatType: string;
+  scope: string;
+  senderOpenId?: string;
+  rootId?: string;
+  threadId?: string;
+  occurredAt?: string;
+}
 
 export interface MemoryDocument {
   id: string;
   title: string;
+  kind: MemoryKind;
   status: "active" | "superseded";
-  sourceMessageId: string;
   createdAt: string;
+  updatedAt: string;
+  sources: MemorySource[];
   body: string;
 }
+
+export interface RememberInput {
+  title?: string;
+  body: string;
+  kind: MemoryKind;
+  source: MemorySource;
+}
+
+export interface RememberResult {
+  created: boolean;
+  document: MemoryDocument;
+}
+
+interface StoredMemory {
+  document: MemoryDocument;
+  path: string;
+  start?: number;
+  end?: number;
+}
+
+const ENTRY_PATTERN = /<!-- xiaoben-memory\n([\s\S]*?)\n-->\n## [^\n]*\n\n([\s\S]*?)\n<!-- \/xiaoben-memory -->/g;
 
 const grams = (text: string): Set<string> => {
   const normalized = text.toLowerCase().replace(/\s+/g, " ").trim();
@@ -18,51 +55,207 @@ const grams = (text: string): Set<string> => {
   return new Set(tokens);
 };
 
-export class MemoryStore {
-  constructor(private readonly dir: string) {}
+const normalizedBody = (value: string): string => value.toLowerCase().replace(/\s+/g, " ").trim();
+const SENSITIVE_VALUE = /(?:api[_ -]?key|access[_ -]?token|password|secret|密码|验证码)\s*[:=：]\s*["']?[a-z0-9_./+\-=]{4,}/i;
 
-  async remember(body: string, sourceMessageId: string): Promise<MemoryDocument> {
-    const content = body.trim();
-    if (!content) throw new Error("记忆内容不能为空");
-    if (content.length > 8_000) throw new Error("单条记忆不能超过 8000 字符");
+const dayInShanghai = (value?: string): string => {
+  const timestamp = value && /^\d+$/.test(value) ? Number(value) : Date.parse(value ?? "");
+  const date = Number.isFinite(timestamp) ? new Date(timestamp) : new Date();
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+};
+
+const readText = async (path: string): Promise<string | undefined> => {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+const block = (document: MemoryDocument): string => {
+  const { body: _body, ...metadata } = document;
+  return [
+    "<!-- xiaoben-memory",
+    JSON.stringify(metadata, null, 2),
+    "-->",
+    `## ${document.title}`,
+    "",
+    document.body,
+    "<!-- /xiaoben-memory -->",
+  ].join("\n");
+};
+
+export class MemoryStore {
+  constructor(
+    private readonly dailyDir: string,
+    private readonly durablePath = join(dailyDir, "MEMORY.md"),
+  ) {}
+
+  async remember(input: RememberInput): Promise<RememberResult> {
+    const body = input.body.trim();
+    if (!body) throw new Error("记忆内容不能为空");
+    if (body.length > 8_000) throw new Error("单条记忆不能超过 8000 字符");
+    if (body.includes("<!-- xiaoben-memory") || body.includes("<!-- /xiaoben-memory -->")) {
+      throw new Error("记忆内容包含保留标记");
+    }
+    if (SENSITIVE_VALUE.test(body)) throw new Error("记忆内容疑似包含凭据或验证码");
+
+    const existing = (await this.readAll()).find(
+      ({ document }) => document.status === "active" && normalizedBody(document.body) === normalizedBody(body),
+    );
+    if (existing) {
+      if (!existing.document.sources.some((source) => source.messageId === input.source.messageId)) {
+        existing.document.sources.push(input.source);
+      }
+      existing.document.updatedAt = new Date().toISOString();
+      if (input.kind === "durable" && existing.document.kind === "daily") {
+        existing.document.kind = "durable";
+        await this.remove(existing);
+        await this.append(existing.document, input.source.occurredAt);
+      } else {
+        await this.replace(existing);
+      }
+      return { created: false, document: existing.document };
+    }
+
+    const now = new Date().toISOString();
     const document: MemoryDocument = {
       id: randomUUID(),
-      title: content.split("\n", 1)[0]!.slice(0, 80),
+      title: (input.title?.trim() || body.split("\n", 1)[0]!).replace(/\s+/g, " ").slice(0, 80),
+      kind: input.kind,
       status: "active",
-      sourceMessageId,
-      createdAt: new Date().toISOString(),
-      body: content,
+      createdAt: now,
+      updatedAt: now,
+      sources: [input.source],
+      body,
     };
-    const metadata = JSON.stringify({ ...document, body: undefined }, null, 2);
-    await atomicWrite(join(this.dir, `${document.id}.md`), `---\n${metadata}\n---\n\n${content}\n`);
-    return document;
+    await this.append(document, input.source.occurredAt);
+    return { created: true, document };
   }
 
   async search(query: string, limit = 8): Promise<MemoryDocument[]> {
-    const files = (await readdir(this.dir)).filter((name) => name.endsWith(".md"));
-    const documents = (await Promise.all(files.map((name) => this.read(join(this.dir, name)))))
-      .filter((doc): doc is MemoryDocument => doc?.status === "active");
+    const documents = (await this.readAll())
+      .map(({ document }) => document)
+      .filter((document) => document.status === "active");
     const terms = grams(query);
     return documents
-      .map((doc) => ({
-        doc,
-        score: [...terms].reduce((sum, term) => sum + (doc.body.toLowerCase().includes(term) ? 1 : 0), 0),
+      .map((document) => ({
+        document,
+        score: [...terms].reduce(
+          (sum, term) => sum + (`${document.title}\n${document.body}`.toLowerCase().includes(term) ? 1 : 0),
+          0,
+        ),
       }))
       .filter(({ score }) => score > 0 || !query.trim())
-      .sort((a, b) => b.score - a.score || b.doc.createdAt.localeCompare(a.doc.createdAt))
+      .sort(
+        (left, right) => right.score - left.score
+          || right.document.updatedAt.localeCompare(left.document.updatedAt),
+      )
       .slice(0, limit)
-      .map(({ doc }) => doc);
+      .map(({ document }) => document);
   }
 
-  private async read(path: string): Promise<MemoryDocument | undefined> {
-    const text = await readFile(path, "utf8");
-    const match = text.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
-    if (!match) return undefined;
+  private async append(document: MemoryDocument, occurredAt?: string): Promise<void> {
+    const path = document.kind === "durable"
+      ? this.durablePath
+      : join(this.dailyDir, `${dayInShanghai(occurredAt)}.md`);
+    const existing = await readText(path);
+    const heading = document.kind === "durable"
+      ? "# 小本共享业务知识"
+      : `# ${basename(path, ".md")}`;
+    const contents = existing?.trim()
+      ? `${existing.trim()}\n\n${block(document)}\n`
+      : `${heading}\n\n${block(document)}\n`;
+    await atomicWrite(path, contents);
+  }
+
+  private async replace(stored: StoredMemory): Promise<void> {
+    if (stored.start === undefined || stored.end === undefined) return;
+    const contents = await readText(stored.path);
+    if (contents === undefined) throw new Error(`记忆文件不存在: ${stored.path}`);
+    await atomicWrite(
+      stored.path,
+      `${contents.slice(0, stored.start)}${block(stored.document)}${contents.slice(stored.end)}`,
+    );
+  }
+
+  private async remove(stored: StoredMemory): Promise<void> {
+    if (stored.start === undefined || stored.end === undefined) return;
+    const contents = await readText(stored.path);
+    if (contents === undefined) throw new Error(`记忆文件不存在: ${stored.path}`);
+    await atomicWrite(
+      stored.path,
+      `${contents.slice(0, stored.start).trimEnd()}\n${contents.slice(stored.end).trimStart()}`,
+    );
+  }
+
+  private async readAll(): Promise<StoredMemory[]> {
+    const dailyFiles = (await readdir(this.dailyDir))
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => join(this.dailyDir, name));
+    const files = [...new Set([this.durablePath, ...dailyFiles])];
+    const memories = await Promise.all(files.map((path) => this.readFile(path)));
+    return memories.flat();
+  }
+
+  private async readFile(path: string): Promise<StoredMemory[]> {
+    const text = await readText(path);
+    if (text === undefined) return [];
+
+    const entries: StoredMemory[] = [];
+    for (const match of text.matchAll(ENTRY_PATTERN)) {
+      try {
+        const start = match.index ?? 0;
+        const metadata = JSON.parse(match[1]!) as Omit<MemoryDocument, "body">;
+        entries.push({
+          document: { ...metadata, body: match[2]!.trim() },
+          path,
+          start,
+          end: start + match[0].length,
+        });
+      } catch {
+        // Invalid hand-edited blocks stay visible in Markdown but are ignored by recall.
+      }
+    }
+    if (entries.length > 0) return entries;
+
+    const legacy = text.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
+    if (!legacy) return [];
     try {
-      const metadata = JSON.parse(match[1]!) as Omit<MemoryDocument, "body">;
-      return { ...metadata, body: match[2]!.trim() };
+      const metadata = JSON.parse(legacy[1]!) as {
+        id: string;
+        title: string;
+        status: "active" | "superseded";
+        sourceMessageId: string;
+        createdAt: string;
+      };
+      return [{
+        path,
+        document: {
+          id: metadata.id,
+          title: metadata.title,
+          kind: "durable",
+          status: metadata.status,
+          createdAt: metadata.createdAt,
+          updatedAt: metadata.createdAt,
+          sources: [{
+            platform: "feishu",
+            messageId: metadata.sourceMessageId,
+            chatId: "",
+            chatType: "unknown",
+            scope: "legacy",
+          }],
+          body: legacy[2]!.trim(),
+        },
+      }];
     } catch {
-      return undefined;
+      return [];
     }
   }
 }

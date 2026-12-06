@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conversationScope, detectImageMimeType, normalizeFeishuEvent } from "../src/feishu.js";
+import {
+  conversationScope,
+  detectImageMimeType,
+  normalizeBotAddedEvent,
+  normalizeFeishuEvent,
+} from "../src/feishu.js";
 
 const event = (overrides: Record<string, unknown> = {}) => ({
   sender: { sender_id: { open_id: "ou_user" } },
@@ -19,7 +24,20 @@ test("normalizes Feishu event and separates topic scopes", () => {
   const topic = normalizeFeishuEvent(event({ thread_id: "omt_topic" }));
   assert.equal(normal.text, "你好");
   assert.equal(conversationScope(normal), "group:oc_chat");
-  assert.equal(conversationScope(topic), "topic:oc_chat:omt_topic");
+  assert.equal(conversationScope(topic), "group:oc_chat");
+  assert.equal(conversationScope(topic, "topic"), "topic:oc_chat:omt_topic");
+});
+
+test("normalizes bot-added event", () => {
+  const added = normalizeBotAddedEvent({
+    header: { event_id: "evt_1", create_time: "1796541600000" },
+    event: { chat_id: "oc_chat" },
+  });
+  assert.deepEqual(added, {
+    eventId: "evt_1",
+    chatId: "oc_chat",
+    createTime: "1796541600000",
+  });
 });
 
 test("uses one scope per private chat", () => {

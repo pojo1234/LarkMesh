@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 import { DisabledAgent, PiAgent } from "./agent.js";
 import { loadConfig } from "./config.js";
-import { FeishuGateway, normalizeFeishuEvent } from "./feishu.js";
+import { FeishuGateway, normalizeBotAddedEvent, normalizeFeishuEvent } from "./feishu.js";
 import { MessageService } from "./service.js";
 import { initDataPaths } from "./storage.js";
 
@@ -9,6 +9,7 @@ const config = loadConfig();
 const paths = await initDataPaths(config.dataDir);
 const agent = config.pi.enabled ? new PiAgent(config.pi, paths, config.skillsDir) : new DisabledAgent();
 const feishu = new FeishuGateway(config.feishu);
+const botOpenId = await feishu.resolveBotOpenId();
 const service = new MessageService(paths, agent, feishu);
 
 const json = (response: ServerResponse, status: number, body: unknown): void => {
@@ -31,7 +32,10 @@ const server = createServer(async (request, response) => {
 
 server.listen(config.port, config.host, () => {
   console.info(`xiaoben-runtime listening on ${config.host}:${config.port}`, { dataDir: config.dataDir });
-  feishu.start(async (raw) => service.handle(normalizeFeishuEvent(raw, config.feishu.botOpenId)));
+  feishu.start({
+    onBotAdded: async (raw) => service.handleBotAdded(normalizeBotAddedEvent(raw)),
+    onMessage: async (raw) => service.handle(normalizeFeishuEvent(raw, botOpenId)),
+  });
 });
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { AgentRuntime } from "../src/agent.js";
+import { ConversationStore } from "../src/conversation.js";
 import type { IncomingMessage } from "../src/feishu.js";
 import { MessageService } from "../src/service.js";
 import { initDataPaths } from "../src/storage.js";
@@ -25,15 +26,16 @@ test("restores a scope session and /new rotates only that binding", async () => 
   const replies: string[] = [];
   const agent: AgentRuntime = {
     supportsImages: true,
-    async run(_scope, sessionFile) {
-      seenFiles.push(sessionFile);
+    async run(request) {
+      seenFiles.push(request.sessionFile);
       return { sessionId: `s${seenFiles.length}`, sessionFile: `/sessions/s${seenFiles.length}.jsonl`, text: "ok" };
     },
     async analyzeImage() { return "图片里有一个报错"; },
   };
   try {
     const service = new MessageService(await initDataPaths(root), agent, {
-      async reply(_messageId, text) { replies.push(text); },
+      async getChatMode() { return "group"; },
+      async reply(_messageId, outbound) { replies.push(outbound.text); },
     });
     await service.handle(message("m1", "第一轮"));
     await service.handle(message("m2", "第二轮"));
@@ -51,8 +53,8 @@ test("analyzes image bytes outside the persistent conversation", async () => {
   const prompts: string[] = [];
   const agent: AgentRuntime = {
     supportsImages: true,
-    async run(_scope, _sessionFile, prompt) {
-      prompts.push(prompt);
+    async run(request) {
+      prompts.push(request.prompt);
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "页面请求失败" };
     },
     async analyzeImage(image) {
@@ -62,6 +64,7 @@ test("analyzes image bytes outside the persistent conversation", async () => {
   };
   try {
     const service = new MessageService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
       async reply() {},
       async downloadImage() {
         return { type: "image", data: "base64", mimeType: "image/png" };
@@ -84,17 +87,70 @@ test("keeps a skill command at the start for Pi native expansion", async () => {
   let prompt = "";
   const agent: AgentRuntime = {
     supportsImages: false,
-    async run(_scope, _sessionFile, value) {
-      prompt = value;
+    async run(request) {
+      prompt = request.prompt;
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
     },
     async analyzeImage() { throw new Error("not used"); },
   };
   try {
-    const service = new MessageService(await initDataPaths(root), agent, { async reply() {} });
+    const service = new MessageService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
+      async reply() {},
+    });
     await service.handle(message("skill-1", "/skill:issue-analysis 页面报错"));
     assert.match(prompt, /^\/skill:issue-analysis 页面报错 /);
     assert.match(prompt, /<shared_memory>/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("creates a group session and welcome card when the bot joins", async () => {
+  const root = await mkdtemp(join(tmpdir(), "xiaoben-group-welcome-"));
+  const sent: string[] = [];
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run() { throw new Error("not used"); },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const paths = await initDataPaths(root);
+    const service = new MessageService(paths, agent, {
+      async getChatMode() { return "group"; },
+      async reply() {},
+      async send(_chatId, outbound) {
+        sent.push(outbound.text);
+        return { messageId: "om_welcome" };
+      },
+    });
+    await service.handleBotAdded({ eventId: "evt_group", chatId: "oc_group" });
+    await service.handleBotAdded({ eventId: "evt_group", chatId: "oc_group" });
+    assert.match(sent[0] ?? "", /大家好，我是小本/);
+    assert.equal(sent.length, 1);
+    assert.equal((await new ConversationStore(paths).readBinding("group:oc_group"))?.sessionId, "pending");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("creates one session for the welcome topic in a topic chat", async () => {
+  const root = await mkdtemp(join(tmpdir(), "xiaoben-topic-welcome-"));
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run() { throw new Error("not used"); },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const paths = await initDataPaths(root);
+    const service = new MessageService(paths, agent, {
+      async getChatMode() { return "topic"; },
+      async reply() {},
+      async send() { return { messageId: "om_welcome", threadId: "omt_welcome" }; },
+    });
+    await service.handleBotAdded({ eventId: "evt_topic", chatId: "oc_topic" });
+    const binding = await new ConversationStore(paths).readBinding("topic:oc_topic:omt_welcome");
+    assert.equal(binding?.sessionId, "pending");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1611,7 +1611,7 @@ tsx@4.20.6:
   optionalDependencies:
     fsevents "~2.3.3"
 
-typebox@^1.1.24:
+typebox@1.4.7, typebox@^1.1.24:
   version "1.4.7"
   resolved "https://registry.npmjs.org/typebox/-/typebox-1.4.7.tgz#867c87d309a856873e6d1e85701a1bc5cc63bb45"
   integrity sha512-KonYdBj3gOgG/rH96TlUs/f+eaEDqiKRW7KU4/LE/tEjEnRCcfpYLofBfHfNMBAiBosmY55e4YeCPuE+NXmJtg==

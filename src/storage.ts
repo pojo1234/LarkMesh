@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 export interface DataPaths {
   root: string;
   bindings: string;
+  chats: string;
   dedup: string;
+  longTermMemory: string;
   memory: string;
   piAgent: string;
   sessions: string;
@@ -16,13 +18,24 @@ export async function initDataPaths(root: string): Promise<DataPaths> {
   const paths: DataPaths = {
     root,
     bindings: join(root, "bindings"),
+    chats: join(root, "chats"),
     dedup: join(root, "dedup"),
+    longTermMemory: join(root, "MEMORY.md"),
     memory: join(root, "memory"),
     piAgent: join(root, "pi-agent"),
     sessions: join(root, "sessions"),
     workspaces: join(root, "workspaces"),
   };
-  await Promise.all(Object.values(paths).map((path) => mkdir(path, { recursive: true })));
+  await Promise.all([
+    paths.root,
+    paths.bindings,
+    paths.chats,
+    paths.dedup,
+    paths.memory,
+    paths.piAgent,
+    paths.sessions,
+    paths.workspaces,
+  ].map((path) => mkdir(path, { recursive: true })));
   const probe = join(root, `.write-probe-${process.pid}`);
   await writeFile(probe, "ok", { flag: "wx" });
   await rm(probe);

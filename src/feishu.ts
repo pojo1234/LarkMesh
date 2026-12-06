@@ -1,5 +1,7 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
+import { buildFeishuCard, splitCardText, type OutboundMessage } from "./card.js";
 import type { Config } from "./config.js";
+import type { ChatMode } from "./conversation.js";
 
 export interface IncomingMessage {
   messageId: string;
@@ -23,7 +25,29 @@ export interface DownloadedImage {
   mimeType: string;
 }
 
+export interface BotAddedEvent {
+  eventId: string;
+  chatId: string;
+  createTime?: string;
+}
+
+export interface SentMessage {
+  messageId: string;
+  rootId?: string;
+  threadId?: string;
+}
+
+export interface FeishuHandlers {
+  onBotAdded(raw: unknown): Promise<void>;
+  onMessage(raw: unknown): Promise<void>;
+}
+
 type UnknownRecord = Record<string, unknown>;
+type BotInfoResponse = {
+  code?: number;
+  msg?: string;
+  bot?: { open_id?: string };
+};
 
 const record = (value: unknown): UnknownRecord => (value && typeof value === "object" ? value as UnknownRecord : {});
 const optionalString = (value: unknown): string | undefined => typeof value === "string" && value ? value : undefined;
@@ -104,9 +128,25 @@ export function normalizeFeishuEvent(raw: unknown, botOpenId?: string): Incoming
   };
 }
 
-export function conversationScope(message: IncomingMessage): string {
+export function normalizeBotAddedEvent(raw: unknown): BotAddedEvent {
+  const envelope = record(raw);
+  const event = record(envelope.event ?? envelope);
+  const header = record(envelope.header);
+  const eventId = optionalString(header.event_id) ?? optionalString(event.event_id);
+  const chatId = optionalString(event.chat_id);
+  if (!eventId || !chatId) throw new Error("机器人进群事件缺少 event_id/chat_id");
+  return {
+    eventId,
+    chatId,
+    createTime: optionalString(header.create_time) ?? optionalString(event.create_time),
+  };
+}
+
+export function conversationScope(message: IncomingMessage, mode: ChatMode = "group"): string {
   if (message.chatType === "p2p") return `dm:${message.chatId}`;
-  if (message.threadId) return `topic:${message.chatId}:${message.threadId}`;
+  if (mode === "topic") {
+    return `topic:${message.chatId}:${message.threadId ?? message.rootId ?? message.messageId}`;
+  }
   return `group:${message.chatId}`;
 }
 
@@ -118,7 +158,20 @@ export class FeishuGateway {
     if (config.enabled) this.client = new Lark.Client({ appId: config.appId!, appSecret: config.appSecret! });
   }
 
-  start(onMessage: (raw: unknown) => Promise<void>): void {
+  async resolveBotOpenId(): Promise<string | undefined> {
+    if (!this.client) return undefined;
+    if (this.config.botOpenId) return this.config.botOpenId;
+    const response = await this.client.request<BotInfoResponse>({
+      url: "/open-apis/bot/v3/info",
+      method: "GET",
+    });
+    if (response.code !== 0 || !response.bot?.open_id) {
+      throw new Error(`获取飞书机器人身份失败: ${response.code ?? "unknown"} ${response.msg ?? ""}`);
+    }
+    return response.bot.open_id;
+  }
+
+  start(handlers: FeishuHandlers): void {
     if (!this.config.enabled) return;
     this.ws = new Lark.WSClient({
       appId: this.config.appId!,
@@ -129,26 +182,64 @@ export class FeishuGateway {
       eventDispatcher: new Lark.EventDispatcher({}).register({
         "im.message.receive_v1": async (data) => {
           // shortcut: 长连接需 3 秒内确认，失败靠日志与人工重放；接任务队列后再做可靠重试。
-          void onMessage(data).catch((error) => console.error("feishu message failed", error));
+          void handlers.onMessage(data).catch((error) => console.error("feishu message failed", error));
+        },
+        "im.chat.member.bot.added_v1": async (data) => {
+          void handlers.onBotAdded(data).catch((error) => console.error("feishu bot-added event failed", error));
         },
       }),
     });
   }
 
-  async reply(messageId: string, text: string): Promise<void> {
+  async reply(messageId: string, message: OutboundMessage): Promise<void> {
     if (!this.client) {
-      console.info("feishu disabled; reply", { messageId, text });
+      console.info("feishu disabled; reply", { messageId, kind: message.kind });
       return;
     }
-    for (const chunk of splitText(text, 4_000)) {
+    for (const chunk of splitCardText(message.text)) {
       const response = await this.client.im.v1.message.reply({
         path: { message_id: messageId },
-        data: { content: JSON.stringify({ text: chunk }), msg_type: "text" },
+        data: {
+          content: JSON.stringify(buildFeishuCard({ ...message, text: chunk })),
+          msg_type: "interactive",
+        },
       });
       if (response.code !== 0) {
         throw new Error(`飞书回复失败: ${response.code} ${response.msg ?? ""}`);
       }
     }
+  }
+
+  async send(chatId: string, message: OutboundMessage): Promise<SentMessage> {
+    if (!this.client) throw new Error("飞书未启用，无法主动发送消息");
+    const chunk = splitCardText(message.text)[0] ?? "（无内容）";
+    const response = await this.client.im.v1.message.create({
+      params: { receive_id_type: "chat_id" },
+      data: {
+        receive_id: chatId,
+        content: JSON.stringify(buildFeishuCard({ ...message, text: chunk })),
+        msg_type: "interactive",
+      },
+    });
+    if (response.code !== 0 || !response.data?.message_id) {
+      throw new Error(`飞书主动发送失败: ${response.code} ${response.msg ?? ""}`);
+    }
+    return {
+      messageId: response.data.message_id,
+      rootId: response.data.root_id,
+      threadId: response.data.thread_id,
+    };
+  }
+
+  async getChatMode(chatId: string): Promise<ChatMode> {
+    if (!this.client) throw new Error("飞书未启用，无法读取群信息");
+    const response = await this.client.im.v1.chat.get({ path: { chat_id: chatId } });
+    if (response.code !== 0 || !response.data) {
+      throw new Error(`获取飞书群信息失败: ${response.code} ${response.msg ?? ""}`);
+    }
+    return response.data.chat_mode === "topic" || response.data.group_message_type === "thread"
+      ? "topic"
+      : "group";
   }
 
   async downloadImage(messageId: string, imageKey: string): Promise<DownloadedImage> {
@@ -178,15 +269,6 @@ export class FeishuGateway {
     return { type: "image", data: data.toString("base64"), mimeType };
   }
 }
-
-const splitText = (value: string, maxCharacters: number): string[] => {
-  const characters = Array.from(value || "（模型未返回文本）");
-  const chunks: string[] = [];
-  for (let index = 0; index < characters.length; index += maxCharacters) {
-    chunks.push(characters.slice(index, index + maxCharacters).join(""));
-  }
-  return chunks;
-};
 
 export const detectImageMimeType = (data: Buffer): string | undefined => {
   if (data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "image/png";

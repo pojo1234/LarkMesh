@@ -1,6 +1,6 @@
 {
   "name": "xiaoben-runtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,7 +16,8 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "0.74.0",
     "@larksuiteoapi/node-sdk": "1.77.0",
-    "tsx": "4.20.6"
+    "tsx": "4.20.6",
+    "typebox": "1.4.7"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

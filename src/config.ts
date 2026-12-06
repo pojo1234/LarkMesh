@@ -71,13 +71,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
   };
 
-  if (
-    config.feishu.enabled
-    && (!config.feishu.appId || !config.feishu.appSecret || !config.feishu.botOpenId)
-  ) {
-    throw new Error(
-      "FEISHU_ENABLED=true 时必须配置 FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_BOT_OPEN_ID",
-    );
+  if (config.feishu.enabled && (!config.feishu.appId || !config.feishu.appSecret)) {
+    throw new Error("FEISHU_ENABLED=true 时必须配置 FEISHU_APP_ID/FEISHU_APP_SECRET");
   }
   if (config.pi.enabled && (!config.pi.modelId || !config.pi.baseUrl || !config.pi.apiKey)) {
     throw new Error("PI_ENABLED=true 时必须配置模型 ID、Base URL 和 API Key");
