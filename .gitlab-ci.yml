@@ -12,7 +12,7 @@ build_agent_project:
     strategy: depend
   variables:
     AGENT_PROJECT_BUILD: "true"
-    AGENT_PROJECT_NAME: "xiaoben-runtime"
+    AGENT_PROJECT_NAME: "larkmesh"
     SOURCE_PROJECT_PATH: "$CI_PROJECT_PATH"
     SOURCE_COMMIT_SHA: "$CI_COMMIT_SHA"
     SOURCE_TAG: "$CI_COMMIT_TAG"

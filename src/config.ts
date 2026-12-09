@@ -3,10 +3,16 @@ import { resolve } from "node:path";
 export type ModelApi = "openai-responses" | "openai-completions" | "anthropic-messages";
 
 export interface Config {
+  agentName: string;
   host: string;
   port: number;
+  databaseUrl: string;
   dataDir: string;
   skillsDir: string;
+  workspace?: {
+    rootDir: string;
+    skillsDir: string;
+  };
   feishu: {
     enabled: boolean;
     appId?: string;
@@ -28,7 +34,11 @@ export interface Config {
 
 const bool = (value: string | undefined) => value?.toLowerCase() === "true";
 
+/** 从环境变量加载配置，并在启动阶段拒绝缺失凭据或越界参数。 */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const agentName = (env.AGENT_NAME ?? "LarkMesh").trim();
+  if (!agentName || agentName.length > 80) throw new Error("AGENT_NAME 必须是 1 到 80 个字符");
+
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT 必须是有效端口");
 
@@ -47,11 +57,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error("FEISHU_MAX_IMAGE_BYTES 必须是 1 到 20000000 之间的整数");
   }
 
+  const databaseUrl = env.DATABASE_URL?.trim();
+  if (!databaseUrl) throw new Error("必须配置 DATABASE_URL");
+
+  const workspaceDir = env.LARKMESH_WORKSPACE_DIR?.trim();
+  const workspaceSkillsDir = env.LARKMESH_WORKSPACE_SKILLS_DIR?.trim();
+  if (Boolean(workspaceDir) !== Boolean(workspaceSkillsDir)) {
+    throw new Error("LARKMESH_WORKSPACE_DIR 和 LARKMESH_WORKSPACE_SKILLS_DIR 必须同时配置");
+  }
+
   const config: Config = {
+    agentName,
     host: env.HOST ?? "0.0.0.0",
     port,
-    dataDir: resolve(env.XIAOBEN_DATA_DIR ?? ".data"),
-    skillsDir: resolve(env.XIAOBEN_SKILLS_DIR ?? "skills"),
+    databaseUrl,
+    dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data"),
+    skillsDir: resolve(env.LARKMESH_SKILLS_DIR ?? "skills"),
+    workspace: workspaceDir && workspaceSkillsDir
+      ? { rootDir: resolve(workspaceDir), skillsDir: resolve(workspaceSkillsDir) }
+      : undefined,
     feishu: {
       enabled: bool(env.FEISHU_ENABLED),
       appId: env.FEISHU_APP_ID,
@@ -61,7 +85,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     pi: {
       enabled: bool(env.PI_ENABLED),
-      provider: env.PI_MODEL_PROVIDER ?? "xiaoben",
+      provider: env.PI_MODEL_PROVIDER ?? "aigateway",
       modelId: env.PI_MODEL_ID,
       baseUrl: env.PI_MODEL_BASE_URL,
       api,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { atomicWrite } from "./storage.js";
+import { atomicWrite } from "../storage.js";
 
 export type MemoryKind = "daily" | "durable";
 
@@ -47,7 +47,7 @@ interface StoredMemory {
   end?: number;
 }
 
-const ENTRY_PATTERN = /<!-- xiaoben-memory\n([\s\S]*?)\n-->\n## [^\n]*\n\n([\s\S]*?)\n<!-- \/xiaoben-memory -->/g;
+const ENTRY_PATTERN = /<!-- larkmesh-memory\n([\s\S]*?)\n-->\n## [^\n]*\n\n([\s\S]*?)\n<!-- \/larkmesh-memory -->/g;
 
 const grams = (text: string): Set<string> => {
   const normalized = text.toLowerCase().replace(/\s+/g, " ").trim();
@@ -81,27 +81,29 @@ const readText = async (path: string): Promise<string | undefined> => {
 const block = (document: MemoryDocument): string => {
   const { body: _body, ...metadata } = document;
   return [
-    "<!-- xiaoben-memory",
+    "<!-- larkmesh-memory",
     JSON.stringify(metadata, null, 2),
     "-->",
     `## ${document.title}`,
     "",
     document.body,
-    "<!-- /xiaoben-memory -->",
+    "<!-- /larkmesh-memory -->",
   ].join("\n");
 };
 
+/** 以 Markdown 为存储介质管理共享业务记忆，同时保留机器可解析的来源元数据。 */
 export class MemoryStore {
   constructor(
     private readonly dailyDir: string,
     private readonly durablePath = join(dailyDir, "MEMORY.md"),
   ) {}
 
+  /** 校验并写入记忆；相同正文合并来源，daily 可晋升为 durable。 */
   async remember(input: RememberInput): Promise<RememberResult> {
     const body = input.body.trim();
     if (!body) throw new Error("记忆内容不能为空");
     if (body.length > 8_000) throw new Error("单条记忆不能超过 8000 字符");
-    if (body.includes("<!-- xiaoben-memory") || body.includes("<!-- /xiaoben-memory -->")) {
+    if (body.includes("<!-- larkmesh-memory") || body.includes("<!-- /larkmesh-memory -->")) {
       throw new Error("记忆内容包含保留标记");
     }
     if (SENSITIVE_VALUE.test(body)) throw new Error("记忆内容疑似包含凭据或验证码");
@@ -139,6 +141,7 @@ export class MemoryStore {
     return { created: true, document };
   }
 
+  /** 使用轻量关键词命中和更新时间排序检索记忆，避免 MVP 阶段引入向量数据库。 */
   async search(query: string, limit = 8): Promise<MemoryDocument[]> {
     const documents = (await this.readAll())
       .map(({ document }) => document)
@@ -161,13 +164,14 @@ export class MemoryStore {
       .map(({ document }) => document);
   }
 
+  /** durable 写入 MEMORY.md，daily 按上海时区写入当日文件。 */
   private async append(document: MemoryDocument, occurredAt?: string): Promise<void> {
     const path = document.kind === "durable"
       ? this.durablePath
       : join(this.dailyDir, `${dayInShanghai(occurredAt)}.md`);
     const existing = await readText(path);
     const heading = document.kind === "durable"
-      ? "# 小本共享业务知识"
+      ? "# 共享业务知识"
       : `# ${basename(path, ".md")}`;
     const contents = existing?.trim()
       ? `${existing.trim()}\n\n${block(document)}\n`
@@ -175,6 +179,7 @@ export class MemoryStore {
     await atomicWrite(path, contents);
   }
 
+  /** 原位替换机器标记块，保留用户手工维护的其他 Markdown 内容。 */
   private async replace(stored: StoredMemory): Promise<void> {
     if (stored.start === undefined || stored.end === undefined) return;
     const contents = await readText(stored.path);
@@ -185,6 +190,7 @@ export class MemoryStore {
     );
   }
 
+  /** 从原文件移除旧块，用于 daily 晋升为 durable 时避免重复记忆。 */
   private async remove(stored: StoredMemory): Promise<void> {
     if (stored.start === undefined || stored.end === undefined) return;
     const contents = await readText(stored.path);
@@ -195,6 +201,7 @@ export class MemoryStore {
     );
   }
 
+  /** 汇总长期文件和所有每日文件中的可解析记忆。 */
   private async readAll(): Promise<StoredMemory[]> {
     const dailyFiles = (await readdir(this.dailyDir))
       .filter((name) => name.endsWith(".md"))
@@ -204,6 +211,7 @@ export class MemoryStore {
     return memories.flat();
   }
 
+  /** 解析当前块格式，并兼容早期单条 frontmatter 记忆文件。 */
   private async readFile(path: string): Promise<StoredMemory[]> {
     const text = await readText(path);
     if (text === undefined) return [];
@@ -220,7 +228,7 @@ export class MemoryStore {
           end: start + match[0].length,
         });
       } catch {
-        // Invalid hand-edited blocks stay visible in Markdown but are ignored by recall.
+        // 手工编辑损坏的块继续保留在 Markdown 中，但不进入记忆召回。
       }
     }
     if (entries.length > 0) return entries;

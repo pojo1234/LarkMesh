@@ -1,13 +1,24 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { AgentRuntime } from "../src/agent.js";
-import { ConversationStore } from "../src/conversation.js";
-import type { IncomingMessage } from "../src/feishu.js";
-import { MessageService } from "../src/service.js";
+import type { AgentRuntime } from "../src/agent/runtime.js";
+import { ConversationStore } from "../src/conversation/repository.js";
+import type { IncomingMessage } from "../src/feishu/types.js";
+import { MessageService } from "../src/conversation/service.js";
 import { initDataPaths } from "../src/storage.js";
+import { MemoryStore } from "../src/memory/store.js";
+import { ScheduledStore } from "../src/scheduled/store.js";
+import type { DataPaths } from "../src/storage.js";
+import { FileEventClaimStore } from "../src/conversation/claims.js";
+
+const createService = (paths: DataPaths, agent: AgentRuntime, channel: ConstructorParameters<typeof MessageService>[1]) => new MessageService(agent, channel, {
+  memory: new MemoryStore(paths.memory, paths.longTermMemory),
+  conversations: new ConversationStore(paths),
+  scheduled: new ScheduledStore(paths),
+  events: new FileEventClaimStore(paths.dedup),
+});
 
 const message = (messageId: string, text: string): IncomingMessage => ({
   messageId,
@@ -21,7 +32,7 @@ const message = (messageId: string, text: string): IncomingMessage => ({
 });
 
 test("restores a scope session and /new rotates only that binding", async () => {
-  const root = await mkdtemp(join(tmpdir(), "xiaoben-service-"));
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-service-"));
   const seenFiles: Array<string | undefined> = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
@@ -33,7 +44,7 @@ test("restores a scope session and /new rotates only that binding", async () => 
     async analyzeImage() { return "图片里有一个报错"; },
   };
   try {
-    const service = new MessageService(await initDataPaths(root), agent, {
+    const service = createService(await initDataPaths(root), agent, {
       async getChatMode() { return "group"; },
       async reply(_messageId, outbound) { replies.push(outbound.text); },
     });
@@ -42,15 +53,242 @@ test("restores a scope session and /new rotates only that binding", async () => 
     await service.handle(message("m3", "/new"));
     await service.handle(message("m4", "新会话"));
     assert.deepEqual(seenFiles, [undefined, "/sessions/s1.jsonl", undefined]);
-    assert.match(replies[4]!, /共享业务记忆仍会保留/);
+    assert.match(replies[2]!, /共享业务记忆仍会保留/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("shows processing and completion reactions without changing the reply flow", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-"));
+  const reactions: string[] = [];
+  const replies: string[] = [];
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run() {
+      return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "处理完成" };
+    },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
+      async reply(_messageId, outbound) { replies.push(outbound.text); },
+      async addReaction(_messageId, emojiType) {
+        reactions.push(`add:${emojiType}`);
+        return "reaction_typing";
+      },
+      async removeReaction(_messageId, reactionId) {
+        reactions.push(`remove:${reactionId}`);
+      },
+    });
+    await service.handle(message("reaction-1", "帮我看下"));
+    assert.deepEqual(reactions, ["add:Typing", "remove:reaction_typing", "add:DONE"]);
+    assert.deepEqual(replies, ["处理完成"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reaction failures do not block message replies", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-fallback-"));
+  const replies: string[] = [];
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run() {
+      return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "仍然正常回复" };
+    },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
+      async reply(_messageId, outbound) { replies.push(outbound.text); },
+      async addReaction() { throw new Error("missing permission"); },
+    });
+    await service.handle(message("reaction-fallback-1", "继续处理"));
+    assert.match(replies.at(-1) ?? "", /仍然正常回复/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("replaces the processing reaction with an error reaction when handling fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-error-"));
+  const reactions: string[] = [];
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run() { throw new Error("model failed"); },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
+      async reply() {},
+      async addReaction(_messageId, emojiType) {
+        reactions.push(`add:${emojiType}`);
+        return "reaction_typing";
+      },
+      async removeReaction(_messageId, reactionId) {
+        reactions.push(`remove:${reactionId}`);
+      },
+    });
+    await assert.rejects(service.handle(message("reaction-error-1", "触发失败")), /model failed/);
+    assert.deepEqual(reactions, ["add:Typing", "remove:reaction_typing", "add:ERROR"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("ignores unaddressed group messages before creating dedup state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-unaddressed-"));
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run() { throw new Error("not used"); },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const paths = await initDataPaths(root);
+    const service = createService(paths, agent, {
+      async reply() { throw new Error("not used"); },
+    });
+    await service.handle({ ...message("not-addressed", "群里的普通消息"), addressed: false });
+    assert.deepEqual(await readdir(paths.dedup), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("loads at most ten quoted messages and stops following the parent chain", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-quotes-"));
+  const fetched: string[] = [];
+  let prompt = "";
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run(request) {
+      prompt = request.prompt;
+      return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
+    },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
+      async reply() {},
+      async getMessage(messageId) {
+        fetched.push(messageId);
+        const depth = Number(messageId.slice(3));
+        return {
+          messageId,
+          chatId: "oc_group",
+          senderId: "ou_user",
+          messageType: "text",
+          text: `引用第${depth}层`,
+          parentId: `om_${depth + 1}`,
+          deleted: false,
+        };
+      },
+    });
+    await service.handle({ ...message("quote-current", "总结引用内容"), parentId: "om_1" });
+    assert.deepEqual(fetched, Array.from({ length: 10 }, (_, index) => `om_${index + 1}`));
+    assert.match(prompt, /引用第10层/);
+    assert.doesNotMatch(prompt, /引用第11层/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("downloads and analyzes an image from the quoted message", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-quoted-image-"));
+  let prompt = "";
+  const downloaded: string[] = [];
+  const agent: AgentRuntime = {
+    supportsImages: true,
+    async run(request) {
+      prompt = request.prompt;
+      return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
+    },
+    async analyzeImage() { return "引用图片显示账单管理页面"; },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      async getChatMode() { return "group"; },
+      async reply() {},
+      async getMessage() {
+        return {
+          messageId: "om_image_parent",
+          chatId: "oc_group",
+          senderName: "松针",
+          messageType: "image",
+          imageKey: "img_parent",
+          text: "[图片]",
+          deleted: false,
+        };
+      },
+      async downloadImage(messageId, imageKey) {
+        downloaded.push(`${messageId}:${imageKey}`);
+        return { type: "image", data: "base64", mimeType: "image/png" };
+      },
+    });
+    await service.handle({ ...message("quote-image-current", "看下这个图片"), parentId: "om_image_parent" });
+    assert.deepEqual(downloaded, ["om_image_parent:img_parent"]);
+    assert.match(prompt, /引用图片显示账单管理页面/);
+    assert.doesNotMatch(prompt, /base64/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("binds history reads to the current topic and returns messages chronologically", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-history-"));
+  let historyRequest: { chatId: string; threadId?: string; beforeTime?: string; limit: number; pageToken?: string } | undefined;
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run(request) {
+      const history = await request.history?.({ limit: 2, pageToken: "next" });
+      assert.deepEqual(history?.messages.map((item) => item.text), ["第一条", "第二条"]);
+      assert.equal(history?.pageToken, "older");
+      return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
+    },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      async getChatMode() { return "topic"; },
+      async reply() {},
+      async listHistory(request) {
+        historyRequest = request;
+        return {
+          messages: [
+            { messageId: "om_2", senderName: "乙", createTime: "150", messageType: "text", text: "第二条", deleted: false },
+            { messageId: "om_1", senderName: "甲", createTime: "100", messageType: "text", text: "第一条", deleted: false },
+          ],
+          hasMore: true,
+          pageToken: "older",
+        };
+      },
+    });
+    await service.handle({
+      ...message("history-current", "看看前面聊了什么"),
+      threadId: "omt_topic",
+      createTime: "200",
+    });
+    assert.deepEqual(historyRequest, {
+      chatId: "oc_group",
+      threadId: "omt_topic",
+      beforeTime: "200",
+      limit: 2,
+      pageToken: "next",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
 test("analyzes image bytes outside the persistent conversation", async () => {
-  const root = await mkdtemp(join(tmpdir(), "xiaoben-image-"));
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-image-"));
   const prompts: string[] = [];
+  const replies: string[] = [];
   const agent: AgentRuntime = {
     supportsImages: true,
     async run(request) {
@@ -63,9 +301,9 @@ test("analyzes image bytes outside the persistent conversation", async () => {
     },
   };
   try {
-    const service = new MessageService(await initDataPaths(root), agent, {
+    const service = createService(await initDataPaths(root), agent, {
       async getChatMode() { return "group"; },
-      async reply() {},
+      async reply(_messageId, outbound) { replies.push(outbound.text); },
       async downloadImage() {
         return { type: "image", data: "base64", mimeType: "image/png" };
       },
@@ -77,13 +315,14 @@ test("analyzes image bytes outside the persistent conversation", async () => {
     });
     assert.match(prompts[0]!, /图片显示 500 错误/);
     assert.doesNotMatch(prompts[0]!, /base64/);
+    assert.deepEqual(replies, ["页面请求失败"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
 test("keeps a skill command at the start for Pi native expansion", async () => {
-  const root = await mkdtemp(join(tmpdir(), "xiaoben-skill-"));
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-skill-"));
   let prompt = "";
   const agent: AgentRuntime = {
     supportsImages: false,
@@ -94,7 +333,7 @@ test("keeps a skill command at the start for Pi native expansion", async () => {
     async analyzeImage() { throw new Error("not used"); },
   };
   try {
-    const service = new MessageService(await initDataPaths(root), agent, {
+    const service = createService(await initDataPaths(root), agent, {
       async getChatMode() { return "group"; },
       async reply() {},
     });
@@ -107,7 +346,7 @@ test("keeps a skill command at the start for Pi native expansion", async () => {
 });
 
 test("creates a group session and welcome card when the bot joins", async () => {
-  const root = await mkdtemp(join(tmpdir(), "xiaoben-group-welcome-"));
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-group-welcome-"));
   const sent: string[] = [];
   const agent: AgentRuntime = {
     supportsImages: false,
@@ -116,7 +355,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
   };
   try {
     const paths = await initDataPaths(root);
-    const service = new MessageService(paths, agent, {
+    const service = createService(paths, agent, {
       async getChatMode() { return "group"; },
       async reply() {},
       async send(_chatId, outbound) {
@@ -126,7 +365,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
     });
     await service.handleBotAdded({ eventId: "evt_group", chatId: "oc_group" });
     await service.handleBotAdded({ eventId: "evt_group", chatId: "oc_group" });
-    assert.match(sent[0] ?? "", /大家好，我是小本/);
+    assert.match(sent[0] ?? "", /大家好，我是LarkMesh/);
     assert.equal(sent.length, 1);
     assert.equal((await new ConversationStore(paths).readBinding("group:oc_group"))?.sessionId, "pending");
   } finally {
@@ -135,7 +374,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
 });
 
 test("creates one session for the welcome topic in a topic chat", async () => {
-  const root = await mkdtemp(join(tmpdir(), "xiaoben-topic-welcome-"));
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-topic-welcome-"));
   const agent: AgentRuntime = {
     supportsImages: false,
     async run() { throw new Error("not used"); },
@@ -143,7 +382,7 @@ test("creates one session for the welcome topic in a topic chat", async () => {
   };
   try {
     const paths = await initDataPaths(root);
-    const service = new MessageService(paths, agent, {
+    const service = createService(paths, agent, {
       async getChatMode() { return "topic"; },
       async reply() {},
       async send() { return { messageId: "om_welcome", threadId: "omt_welcome" }; },

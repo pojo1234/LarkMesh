@@ -21,6 +21,7 @@ const richText = (value: string): string => {
     .trim();
 };
 
+/** 按 Unicode 字符拆分超长答案，避免截断代理对或超过飞书卡片限制。 */
 export const splitCardText = (value: string, maxCharacters = 6_000): string[] => {
   const characters = Array.from(value || "（模型未返回文本）");
   const chunks: string[] = [];
@@ -30,7 +31,8 @@ export const splitCardText = (value: string, maxCharacters = 6_000): string[] =>
   return chunks;
 };
 
-export const buildFeishuCard = (message: OutboundMessage): object => {
+/** 将内部消息转换为 Card 2.0；回答保持轻量，状态和错误使用标题区分。 */
+export const buildFeishuCard = (message: OutboundMessage, agentName = "LarkMesh"): object => {
   const text = message.text || "（无内容）";
   const card: Record<string, unknown> = {
     schema: "2.0",
@@ -56,7 +58,7 @@ export const buildFeishuCard = (message: OutboundMessage): object => {
       template: message.kind === "error" ? "red" : message.kind === "welcome" ? "blue" : "default",
       title: {
         tag: "plain_text",
-        content: message.title ?? (message.kind === "welcome" ? "你好，我是小本" : "小本"),
+        content: message.title ?? (message.kind === "welcome" ? `你好，我是${agentName}` : agentName),
       },
     };
   }

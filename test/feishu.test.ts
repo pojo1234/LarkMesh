@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   conversationScope,
-  detectImageMimeType,
   normalizeBotAddedEvent,
   normalizeFeishuEvent,
-} from "../src/feishu.js";
+  normalizeFeishuMessage,
+} from "../src/feishu/events.js";
+import { detectImageMimeType } from "../src/feishu/client.js";
 
 const event = (overrides: Record<string, unknown> = {}) => ({
   sender: { sender_id: { open_id: "ou_user" } },
@@ -83,6 +84,33 @@ test("extracts text and an image from a rich post", () => {
   }));
   assert.equal(post.text, "页面报错了");
   assert.equal(post.imageKey, "img_post");
+});
+
+test("normalizes messages returned by Feishu history APIs", () => {
+  const message = normalizeFeishuMessage({
+    message_id: "om_history",
+    chat_id: "oc_chat",
+    parent_id: "om_parent",
+    msg_type: "image",
+    create_time: "1796541600000",
+    sender: { id: "ou_user", sender_type: "user", sender_name: "松针" },
+    body: { content: JSON.stringify({ image_key: "img_history" }) },
+  });
+  assert.deepEqual(message, {
+    messageId: "om_history",
+    chatId: "oc_chat",
+    senderId: "ou_user",
+    senderName: "松针",
+    senderType: "user",
+    rootId: undefined,
+    parentId: "om_parent",
+    threadId: undefined,
+    createTime: "1796541600000",
+    messageType: "image",
+    imageKey: "img_history",
+    deleted: false,
+    text: "[图片]",
+  });
 });
 
 test("detects supported image bytes instead of trusting headers", () => {

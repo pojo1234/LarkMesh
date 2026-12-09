@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { MemoryStore } from "../src/memory.js";
+import { MemoryStore } from "../src/memory/store.js";
 
 test("persists and searches shared Markdown memory", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "xiaoben-memory-"));
+  const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-"));
   try {
     await mkdir(join(dir, "memory"));
     const store = new MemoryStore(join(dir, "memory"), join(dir, "MEMORY.md"));
@@ -26,7 +26,7 @@ test("persists and searches shared Markdown memory", async () => {
     const results = await store.search("退款周期是多少");
     assert.equal(results[0]?.id, saved.document.id);
     assert.match(results[0]?.body ?? "", /7 天/);
-    assert.match(await readFile(join(dir, "MEMORY.md"), "utf8"), /小本共享业务知识/);
+    assert.match(await readFile(join(dir, "MEMORY.md"), "utf8"), /共享业务知识/);
 
     const duplicate = await store.remember({
       body: "商家 A 的退款周期是 7 天",
