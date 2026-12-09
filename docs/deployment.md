@@ -1,0 +1,48 @@
+# 部署
+
+不依赖特定公司的 Agent 平台，可使用 Node.js 常驻进程或 Docker，当前按单实例部署。
+
+## 本地开发
+
+按 [快速开始](../README.md#快速开始) 启动数据库并初始化。Compose 仅提供开发数据库，使用公开测试密码且端口只绑定 127.0.0.1，不应原样用于生产。
+
+`corepack yarn db:init` 读取 .env，以事务执行初始建表。已有 schema 会拒绝执行；升级不可通过删除 schema 重来。
+
+## Node.js 常驻服务
+
+1. 安装 Node.js 22.12+ 与锁文件依赖，配置 PostgreSQL 网络、TLS 与凭据。
+2. 初始化空数据库，创建可写的数据目录，确认 Workspace 和 Skill 目录存在。
+3. 配置模型和机器人，通过应用可用范围及部署隔离限制使用者；当前没有应用内白名单和独立调度开关。
+4. 用进程管理器注入变量并执行 `node --import tsx src/app.ts`；或使用读取项目 .env 的 `corepack yarn start`。
+5. 验证飞书事件订阅、API 权限和资源共享范围。
+
+生产数据库使用 require 校验证书；私有 CA 可通过 NODE_EXTRA_CA_CERTS 配置信任，不关闭生产校验。详见 [配置](configuration.md)。
+
+## Docker
+
+```bash
+docker build -t larkmesh:local .
+docker volume create larkmesh-data
+docker run --rm --name larkmesh \
+  --env-file .env \
+  -p 127.0.0.1:8080:8080 \
+  --mount source=larkmesh-data,target=/data/larkmesh \
+  -e LARKMESH_DATA_DIR=/data/larkmesh \
+  larkmesh:local
+```
+
+先配置容器可达的数据库并初始化。容器的 127.0.0.1 指向自身，不能直接沿用开发 .env 的宿主回环地址，应使用数据库服务名或实际可达地址。镜像不会在启动时自动迁移。
+
+镜像以非 root 用户运行，包含源代码和标准 Skill；公司 CLI 需自行安装、认证及挂载 Workspace。限制可写目录和网络，不将个人 .env 或业务数据复制进镜像。
+
+## 验收与升级
+
+- /health 返回 200；/ready 只展示启用状态，不证明模型与飞书真实可用。
+- 在明确授权的测试私聊、群中验证 @、引用图片、测试文档与真实发送回执，核对机器人可用范围。
+- 确认重启后 Session 与记忆保留。
+- 同时启用模型和飞书会启动调度；启动前核对已有任务，所有到期任务都可能执行。
+- 对话创建一次性测试任务，核对任务 ID、运行记录和实际推送，完成后清理。
+
+更新前备份数据库与数据卷，记录源码、镜像及配置，确认没有在途任务。关机流程不会等待全部任务，避免中断副作用操作；旧、新实例不要同时消费同一机器人或任务库。
+
+回滚使用上一已验证镜像和兼容配置，核对 schema 兼容性，不删除数据或重跑初始化。数据库中的 Session 路径依赖数据卷，两者必须配套恢复。

@@ -7,6 +7,7 @@ export interface Config {
   host: string;
   port: number;
   databaseUrl: string;
+  databaseSslMode: "require" | "disable";
   dataDir: string;
   skillsDir: string;
   workspace?: {
@@ -36,6 +37,10 @@ const bool = (value: string | undefined) => value?.toLowerCase() === "true";
 
 /** 从环境变量加载配置，并在启动阶段拒绝缺失凭据或越界参数。 */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const databaseSslMode = env.DATABASE_SSL_MODE ?? "require";
+  if (databaseSslMode !== "require" && databaseSslMode !== "disable") {
+    throw new Error("DATABASE_SSL_MODE 必须是 require 或 disable");
+  }
   const agentName = (env.AGENT_NAME ?? "LarkMesh").trim();
   if (!agentName || agentName.length > 80) throw new Error("AGENT_NAME 必须是 1 到 80 个字符");
 
@@ -71,6 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: env.HOST ?? "0.0.0.0",
     port,
     databaseUrl,
+    databaseSslMode,
     dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data"),
     skillsDir: resolve(env.LARKMESH_SKILLS_DIR ?? "skills"),
     workspace: workspaceDir && workspaceSkillsDir

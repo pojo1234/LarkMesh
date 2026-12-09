@@ -6,6 +6,9 @@ const database = { DATABASE_URL: "postgresql://test:test@localhost/test" };
 
 test("requires PostgreSQL for structured runtime state", () => {
   assert.throws(() => loadConfig({}), /DATABASE_URL/);
+  assert.equal(loadConfig(database).databaseSslMode, "require");
+  assert.equal(loadConfig({ ...database, DATABASE_SSL_MODE: "disable" }).databaseSslMode, "disable");
+  assert.throws(() => loadConfig({ ...database, DATABASE_SSL_MODE: "off" }), /DATABASE_SSL_MODE/);
 });
 
 test("requires only app credentials when Feishu is enabled", () => {

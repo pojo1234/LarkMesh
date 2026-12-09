@@ -29,7 +29,7 @@ if (config.workspace) {
     throw new Error("配置的 Workspace 和 Skill 路径必须都是目录");
   }
 }
-const database = createDatabase(config.databaseUrl);
+const database = createDatabase(config.databaseUrl, config.databaseSslMode);
 await verifyDatabase(database);
 const paths = await initDataPaths(config.dataDir, false);
 const conversations = new PostgresConversationStore(database);

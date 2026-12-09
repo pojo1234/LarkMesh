@@ -2,5 +2,9 @@ node_modules
 dist
 .git
 .env
+.env.*
 .data
+.idea
+test
+.github
 npm-debug.log
