@@ -32,6 +32,7 @@ const silentLogger = {
 
 /** 封装飞书 SDK 边界，对上层只暴露消息、群信息、历史、表情和图片能力。 */
 export class FeishuGateway {
+  readonly platform = "feishu" as const;
   private readonly client?: Lark.Client;
   private ws?: Lark.WSClient;
   private readonly directory = new FeishuDirectory(this);

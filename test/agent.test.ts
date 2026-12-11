@@ -53,6 +53,7 @@ test("steers an active scope and returns one merged answer", async () => {
     patchable.createTurnSession = async () => session;
     const request = (messageId: string, prompt: string): AgentTurnRequest => ({
       scopeId: "scope-1",
+      channelPlatform: "feishu" as const,
       prompt,
       source: {
         platform: "feishu",

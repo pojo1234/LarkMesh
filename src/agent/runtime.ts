@@ -15,6 +15,7 @@ export interface PromptImage {
 
 export interface AgentTurnRequest {
   scopeId: string;
+  channelPlatform: "feishu" | "wecom";
   sessionFile?: string;
   prompt: string;
   source: MemorySource;

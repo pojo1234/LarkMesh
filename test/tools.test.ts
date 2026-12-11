@@ -17,7 +17,7 @@ test("assembles tools by turn capability and reads the latest steer source", asy
     const memory = new MemoryStore(paths.memory, paths.longTermMemory);
     const factory = createToolFactory(memory, new ScheduledJobService(new ScheduledStore(paths)), []);
     let current: AgentTurnRequest = {
-      scopeId: "group:oc_group", prompt: "初始问题",
+      scopeId: "group:oc_group", channelPlatform: "feishu" as const, prompt: "初始问题",
       source: { platform: "feishu", chatId: "oc_group", chatType: "group", scope: "group:oc_group", messageId: "om_initial", senderOpenId: "ou_owner" },
     };
     assert.deepEqual(factory(() => current).map((tool) => tool.name), [

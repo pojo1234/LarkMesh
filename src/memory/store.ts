@@ -6,7 +6,7 @@ import { atomicWrite } from "../storage.js";
 export type MemoryKind = "daily" | "durable";
 
 export interface MemorySource {
-  platform: "feishu";
+  platform: "feishu" | "wecom";
   messageId: string;
   chatId: string;
   chatType: string;

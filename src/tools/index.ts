@@ -1,4 +1,4 @@
-import type { MemoryStore } from "../memory/store.js";
+import type { MemorySource, MemoryStore } from "../memory/store.js";
 import type { ScheduledJobService } from "../scheduled/service.js";
 import { conversationHistoryTool } from "./conversation-history.js";
 import { memoryTools } from "./memory.js";
@@ -10,15 +10,23 @@ export function createToolFactory(
   memory: MemoryStore,
   jobs: ScheduledJobService,
   feishuTools: ToolDefinition[],
+  wecomToolFactory: ((source: () => MemorySource) => ToolDefinition[]) | undefined = undefined,
 ): ToolFactory {
-  return (current) => [
-    ...memoryTools(memory, () => current().source),
-    ...(current().history ? [conversationHistoryTool((request) => {
-      const history = current().history;
-      if (!history) throw new Error("当前飞书会话不支持读取历史消息");
-      return history(request);
-    })] : []),
-    ...(current().allowScheduling === false ? [] : scheduledTools(jobs, () => current().source)),
-    ...feishuTools,
-  ];
+  return (current) => {
+    // 记忆与定时任务是跨渠道能力；通道历史和飞书资源只在对应渠道回合暴露。
+    const request = current();
+    const isWecom = request.channelPlatform === "wecom";
+    return [
+      ...memoryTools(memory, () => current().source),
+      ...(request.history && !isWecom ? [conversationHistoryTool((historyRequest) => {
+        const history = current().history;
+        if (!history) throw new Error("当前会话不支持读取历史消息");
+        return history(historyRequest);
+      })] : []),
+      ...(request.allowScheduling === false ? [] : scheduledTools(jobs, () => current().source)),
+      ...(isWecom && wecomToolFactory
+        ? wecomToolFactory(() => current().source)
+        : isWecom ? [] : feishuTools),
+    ];
+  };
 }

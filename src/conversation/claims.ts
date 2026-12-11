@@ -25,7 +25,7 @@ export async function releaseMessage(dedupDir: string, messageId: string): Promi
 const messageClaimPath = (dedupDir: string, messageId: string): string =>
   join(dedupDir, `${stableId(messageId)}.json`);
 
-export type EventType = "message" | "bot_added";
+export type EventType = "message" | "bot_added" | "wecom_message" | "wecom_enter_chat";
 
 export interface EventClaimRepository {
   claim(key: string, type: EventType): Promise<boolean>;

@@ -4,9 +4,14 @@
   "private": true,
   "description": "Self-hosted Feishu agent runtime with shared memory, scheduled tasks and configurable skills",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/pojo1234/LarkMesh.git" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pojo1234/LarkMesh.git"
+  },
   "homepage": "https://github.com/pojo1234/LarkMesh#readme",
-  "bugs": { "url": "https://github.com/pojo1234/LarkMesh/issues" },
+  "bugs": {
+    "url": "https://github.com/pojo1234/LarkMesh/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -16,12 +21,13 @@
     "start": "node --env-file-if-exists=.env --import tsx src/app.ts",
     "dev": "tsx watch src/app.ts",
     "db:init": "node --env-file-if-exists=.env --import tsx scripts/init-db.ts",
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node --import tsx --test test/*.test.ts test/wecom/*.test.ts",
     "check": "npm run build && npm test"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "0.74.0",
     "@larksuiteoapi/node-sdk": "1.77.0",
+    "@wecom/aibot-node-sdk": "1.0.7",
     "cron-parser": "5.4.0",
     "pg": "8.16.3",
     "tsx": "4.20.6",

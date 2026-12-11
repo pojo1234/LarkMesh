@@ -21,6 +21,11 @@ export interface Config {
     botOpenId?: string;
     maxImageBytes: number;
   };
+  wecom: {
+    enabled: boolean;
+    botId?: string;
+    secret?: string;
+  };
   pi: {
     enabled: boolean;
     provider: string;
@@ -34,7 +39,6 @@ export interface Config {
 }
 
 const bool = (value: string | undefined) => value?.toLowerCase() === "true";
-
 /** 从环境变量加载配置，并在启动阶段拒绝缺失凭据或越界参数。 */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const databaseSslMode = env.DATABASE_SSL_MODE ?? "require";
@@ -89,6 +93,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       botOpenId: env.FEISHU_BOT_OPEN_ID,
       maxImageBytes,
     },
+    wecom: {
+      enabled: bool(env.WECOM_ENABLED),
+      botId: env.WECOM_BOT_ID?.trim(),
+      secret: env.WECOM_SECRET?.trim(),
+    },
     pi: {
       enabled: bool(env.PI_ENABLED),
       provider: env.PI_MODEL_PROVIDER ?? "aigateway",
@@ -103,6 +112,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   if (config.feishu.enabled && (!config.feishu.appId || !config.feishu.appSecret)) {
     throw new Error("FEISHU_ENABLED=true 时必须配置 FEISHU_APP_ID/FEISHU_APP_SECRET");
+  }
+  if (config.wecom.enabled && (!config.wecom.botId || !config.wecom.secret)) {
+    throw new Error("WECOM_ENABLED=true 时必须配置 WECOM_BOT_ID/WECOM_SECRET");
   }
   if (config.pi.enabled && (!config.pi.modelId || !config.pi.baseUrl || !config.pi.apiKey)) {
     throw new Error("PI_ENABLED=true 时必须配置模型 ID、Base URL 和 API Key");

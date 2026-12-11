@@ -19,13 +19,16 @@ export class ScheduledTaskRunner {
   constructor(
     private readonly store: ScheduledRepository,
     private readonly agent: AgentRuntime,
-    private readonly publisher: ScheduledPublisher,
+    private readonly publishers: ReadonlyMap<"feishu" | "wecom", ScheduledPublisher>,
   ) {}
 
+  /** 调度规则共用；执行交付时按任务渠道选择飞书或企微 Publisher。 */
   async execute(job: ScheduledJob, run: ScheduledRun): Promise<void> {
+    const publisher = this.publishers.get(job.delivery.channel);
+    if (!publisher) throw new Error(`定时任务渠道未配置: ${job.delivery.channel}`);
     try {
       const source: MemorySource = {
-        platform: "feishu",
+        platform: job.delivery.channel,
         messageId: `scheduled:${run.id}`,
         chatId: job.delivery.chatId,
         chatType: job.delivery.scope.startsWith("dm:") ? "p2p" : "group",
@@ -37,11 +40,12 @@ export class ScheduledTaskRunner {
       };
       const turn = await this.agent.run({
         scopeId: stableId(`scheduled:${run.id}`),
+        channelPlatform: job.delivery.channel,
         prompt: [
           `<scheduled_task job_id="${job.id}" run_id="${run.id}" scheduled_at="${run.scheduledAt}">`,
           job.instruction,
           "</scheduled_task>",
-          "这是一次已确认的定时执行。完成任务并直接给出供飞书推送的最终结果，不要创建、修改或删除其他定时任务。",
+          `这是一次已确认的定时执行。完成任务并直接给出供${job.delivery.channel === "feishu" ? "飞书" : "企业微信"}推送的最终结果，不要创建、修改或删除其他定时任务。`,
         ].join("\n"),
         source,
         allowScheduling: false,
@@ -49,16 +53,17 @@ export class ScheduledTaskRunner {
       run.result = turn.text;
       await this.store.writeRun(run);
 
-      const sent = await this.publisher.sendScheduled(job.delivery, {
+      const sent = await publisher.sendScheduled(job.delivery, {
         kind: "answer",
         title: job.name,
         text: turn.text,
       });
-      run.feishuMessageId = sent.messageId;
+      run.deliveredMessageId = sent.messageId;
       run.status = "completed";
       run.completedAt = new Date().toISOString();
       await Promise.all((sent.messageIds ?? [sent.messageId]).map((messageId) => this.store.writeDelivery({
-        feishuMessageId: messageId,
+        channel: job.delivery.channel,
+        messageId,
         jobId: job.id,
         runId: run.id,
         scope: job.delivery.scope,
@@ -75,7 +80,7 @@ export class ScheduledTaskRunner {
               turn.text,
               "</scheduled_result>",
             ].join("\n"),
-            details: { jobId: job.id, runId: run.id, feishuMessageId: sent.messageId },
+            details: { jobId: job.id, runId: run.id, channel: job.delivery.channel, messageId: sent.messageId },
           });
           run.contextAttached = true;
         } catch (error) {
@@ -89,14 +94,15 @@ export class ScheduledTaskRunner {
       run.error = error instanceof Error ? error.message : "定时任务执行失败";
       await this.store.writeRun(run);
       try {
-        const sent = await this.publisher.sendScheduled(job.delivery, {
+        const sent = await publisher.sendScheduled(job.delivery, {
           kind: "error",
           title: job.name,
           text: `定时任务“${job.name}”执行失败，请稍后重试或联系维护人员。\n运行 ID：${run.id}`,
         });
-        run.feishuMessageId = sent.messageId;
+        run.deliveredMessageId = sent.messageId;
         await Promise.all((sent.messageIds ?? [sent.messageId]).map((messageId) => this.store.writeDelivery({
-          feishuMessageId: messageId,
+          channel: job.delivery.channel,
+          messageId,
           jobId: job.id,
           runId: run.id,
           scope: job.delivery.scope,

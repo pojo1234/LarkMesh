@@ -9,14 +9,16 @@ import { FeishuGateway } from "./feishu/client.js";
 import { normalizeBotAddedEvent, normalizeFeishuEvent } from "./feishu/events.js";
 import { conversationInstructions } from "./conversation/instructions.js";
 import { createFeishuTools } from "./tools/feishu/index.js";
+import { createWecomToolsForGateway } from "./tools/wecom/index.js";
 import { createToolFactory } from "./tools/index.js";
 import { MemoryStore } from "./memory/store.js";
 import { MessageService } from "./conversation/service.js";
-import { ScheduledTaskRunner, ScheduledTaskScheduler } from "./scheduled/scheduler.js";
+import { ScheduledTaskRunner, ScheduledTaskScheduler, type ScheduledPublisher } from "./scheduled/scheduler.js";
 import { ScheduledJobService } from "./scheduled/service.js";
 import { PostgresScheduledStore } from "./scheduled/store.js";
 import { initDataPaths } from "./storage.js";
 import { PostgresEventClaimStore } from "./conversation/claims.js";
+import { WecomGateway } from "./wecom/client.js";
 
 // 加载配置
 const config = loadConfig();
@@ -37,10 +39,19 @@ const scheduledStore = new PostgresScheduledStore(database);
 const events = new PostgresEventClaimStore(database);
 const scheduledJobs = new ScheduledJobService(scheduledStore);
 const feishu = new FeishuGateway(config.feishu, config.agentName);
+const wecomGateway = config.wecom.enabled
+  ? new WecomGateway(config.wecom, config.agentName)
+  : undefined;
 const memory = new MemoryStore(paths.memory, paths.longTermMemory);
-const tools = createToolFactory(memory, scheduledJobs, config.feishu.enabled
-  ? createFeishuTools(feishu, config.workspace?.rootDir ?? paths.workspaces)
-  : []);
+const baseTools = createToolFactory(
+  memory,
+  scheduledJobs,
+  config.feishu.enabled ? createFeishuTools(feishu, config.workspace?.rootDir ?? paths.workspaces) : [],
+  wecomGateway
+    ? (source) => createWecomToolsForGateway(wecomGateway, source)
+    : undefined
+);
+const tools: typeof baseTools = (current) => baseTools(current);
 const agent = config.pi.enabled
   ? new PiAgent(
     config.pi,
@@ -53,16 +64,32 @@ const agent = config.pi.enabled
   )
   : new DisabledAgent(config.agentName);
 const botOpenId = await feishu.resolveBotOpenId();
-const service = new MessageService(agent, feishu, {
-  memory,
-  conversations,
-  scheduled: scheduledStore,
-  events,
-}, config.agentName);
+
+// 飞书通道
+let feishuService: MessageService | undefined;
+if (config.feishu.enabled) {
+  feishuService = new MessageService(agent, feishu, {
+    memory, conversations, scheduled: scheduledStore, events,
+  }, config.agentName);
+}
+
+// 企微通道
+let wecomService: MessageService | undefined;
+if (wecomGateway) {
+  wecomService = new MessageService(agent, wecomGateway, {
+    memory, conversations, scheduled: scheduledStore, events,
+  }, config.agentName, config.wecom.botId);
+}
+
 const scheduler = new ScheduledTaskScheduler(
   scheduledStore,
   scheduledJobs,
-  new ScheduledTaskRunner(scheduledStore, agent, feishu),
+  new ScheduledTaskRunner(scheduledStore, agent, (() => {
+    const publishers = new Map<"feishu" | "wecom", ScheduledPublisher>();
+    publishers.set("feishu", feishu);
+    if (wecomGateway) publishers.set("wecom", wecomGateway);
+    return publishers;
+  })()),
 );
 
 const json = (response: ServerResponse, status: number, body: unknown): void => {
@@ -78,7 +105,10 @@ const server = createServer(async (request, response) => {
         status: "ready",
         piEnabled: config.pi.enabled,
         feishuEnabled: config.feishu.enabled,
-        schedulerEnabled: config.pi.enabled && config.feishu.enabled,
+        wecomEnabled: config.wecom.enabled,
+        wecomConnected: wecomGateway?.isConnected ?? false,
+        wecomAuthenticated: wecomGateway?.isAuthenticated ?? false,
+        schedulerEnabled: config.pi.enabled && (config.feishu.enabled || config.wecom.enabled),
       });
     }
     return json(response, 404, { error: "not_found" });
@@ -91,16 +121,33 @@ const server = createServer(async (request, response) => {
 server.listen(config.port, config.host, () => {
   console.info(`LarkMesh listening on ${config.host}:${config.port}`, { dataDir: config.dataDir });
   // 飞书会话启动
-  feishu.start({
-    onBotAdded: async (raw) => service.handleBotAdded(normalizeBotAddedEvent(raw)),
-    onMessage: async (raw) => service.handle(normalizeFeishuEvent(raw, botOpenId)),
-  });
-  if (config.pi.enabled && config.feishu.enabled) scheduler.start();
+  if (config.feishu.enabled && feishuService) {
+    feishu.start({
+      onBotAdded: async (raw) => feishuService!.handleBotAdded(normalizeBotAddedEvent(raw)),
+      onMessage: async (raw) => feishuService!.handle(normalizeFeishuEvent(raw, botOpenId)),
+    });
+  }
+  // 企微会话启动
+  if (config.wecom.enabled && wecomGateway && wecomService) {
+    wecomGateway.start({
+      onMessage: async (message, _frameHeaders) => {
+        console.info("wecom_message_received", {
+          messageId: message.messageId, chatId: message.chatId, senderUserId: message.senderOpenId,
+        });
+        await wecomService!.handle(message);
+      },
+      onEnterChat: async (chatid, fromUserid, _frameHeaders) => {
+        await wecomService!.handleWecomEnterChat(chatid, fromUserid);
+      },
+    });
+  }
+  if (config.pi.enabled && (config.feishu.enabled || config.wecom.enabled)) scheduler.start();
 });
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     scheduler.stop();
+    wecomGateway?.stop();
     server.close(() => void database.end().finally(() => process.exit(0)));
   });
 }

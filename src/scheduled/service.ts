@@ -23,6 +23,7 @@ export class ScheduledJobService {
   }
 
   /** 基于执行时刻计算相对延迟，并绑定创建者和当前会话作为默认投递目标。 */
+  /** 创建任务时保留当前渠道和来源Scope，使定时交付只回到创建会话。 */
   async create(
     params: { name: string; instruction: string; schedule: CreateScheduleDefinition },
     current: MemorySource,
@@ -40,6 +41,7 @@ export class ScheduledJobService {
       schedule,
       creatorOpenId: current.senderOpenId,
       delivery: {
+        channel: current.platform,
         chatId: current.chatId,
         scope: current.scope,
         threadId: current.threadId,
@@ -59,7 +61,7 @@ export class ScheduledJobService {
   /** 只列出当前会话中的任务，按下次执行时间排序。 */
   async list(current: MemorySource) {
     const jobs = (await this.store.listJobs())
-      .filter((job) => job.delivery.scope === current.scope)
+      .filter((job) => job.delivery.channel === current.platform && job.delivery.scope === current.scope)
       .sort((left, right) => left.nextRunAt.localeCompare(right.nextRunAt));
     return jobs;
   }
@@ -72,7 +74,9 @@ export class ScheduledJobService {
   ) {
     const job = await this.store.readJob(jobId);
     if (!job) throw new Error("定时任务不存在");
-    if (job.creatorOpenId !== current.senderOpenId) throw new Error("只能操作自己创建的定时任务");
+    if (job.delivery.channel !== current.platform || job.creatorOpenId !== current.senderOpenId) {
+      throw new Error("只能操作自己创建的定时任务");
+    }
     if (action === "delete") {
       await this.store.deleteJob(job.id);
       return job;

@@ -82,7 +82,7 @@ export class ScheduledStore implements ScheduledRepository {
   }
 
   writeDelivery(delivery: ScheduledDeliveryRecord): Promise<void> {
-    return atomicWrite(this.deliveryPath(delivery.feishuMessageId), JSON.stringify(delivery, null, 2));
+    return atomicWrite(this.deliveryPath(delivery.messageId), JSON.stringify(delivery, null, 2));
   }
 
   readDelivery(messageId: string): Promise<ScheduledDeliveryRecord | undefined> {
@@ -144,7 +144,7 @@ const jobFromRow = (row: JobRow): ScheduledJob => ({
   schedule: row.trigger,
   instruction: row.instruction,
   creatorOpenId: row.owner.creatorOpenId,
-  delivery: row.delivery,
+  delivery: { ...row.delivery, channel: row.delivery.channel ?? "feishu" },
   enabled: row.enabled,
   nextRunAt: row.next_run_at?.toISOString() ?? "",
   createdAt: row.created_at.toISOString(),
@@ -160,7 +160,7 @@ const runFromRow = (row: RunRow): ScheduledRun => ({
   startedAt: row.started_at.toISOString(),
   ...(row.completed_at ? { completedAt: row.completed_at.toISOString() } : {}),
   ...(row.result_summary ? { result: row.result_summary } : {}),
-  ...(row.delivery.messages?.[0]?.messageId ? { feishuMessageId: row.delivery.messages[0].messageId } : {}),
+  ...(row.delivery.messages?.[0]?.messageId ? { deliveredMessageId: row.delivery.messages[0].messageId } : {}),
   contextAttached: row.result_data.contextAttached ?? false,
   ...(row.error_message ? { error: row.error_message } : {}),
 });
@@ -259,10 +259,10 @@ export class PostgresScheduledStore implements ScheduledRepository {
       `UPDATE larkmesh.automation_run SET delivery = jsonb_set(
          jsonb_set(delivery, '{status}', '"sent"'::jsonb, true),
          '{messages}', COALESCE(delivery -> 'messages', '[]'::jsonb) || jsonb_build_array(
-           jsonb_build_object('messageId', $2::text, 'scope', $3::text, 'deliveredAt', $4::text)
+           jsonb_build_object('channel', $2::text, 'messageId', $3::text, 'scope', $4::text, 'deliveredAt', $5::text)
          ), true)
        WHERE id = $1`,
-      [item.runId, item.feishuMessageId, item.scope, item.deliveredAt],
+      [item.runId, item.channel, item.messageId, item.scope, item.deliveredAt],
     );
   }
 
@@ -270,7 +270,7 @@ export class PostgresScheduledStore implements ScheduledRepository {
     const result = await this.pool.query<{
       id: string;
       job_id: string;
-      message: { messageId: string; scope: string; deliveredAt: string };
+      message: { channel: "feishu" | "wecom"; messageId: string; scope: string; deliveredAt: string };
     }>(
       `SELECT run.id, run.job_id, message
        FROM larkmesh.automation_run run
@@ -280,7 +280,8 @@ export class PostgresScheduledStore implements ScheduledRepository {
     );
     const row = result.rows[0];
     return row ? {
-      feishuMessageId: row.message.messageId,
+      channel: row.message.channel,
+      messageId: row.message.messageId,
       jobId: row.job_id,
       runId: row.id,
       scope: row.message.scope,

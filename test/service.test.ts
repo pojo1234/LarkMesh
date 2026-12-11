@@ -1,3 +1,4 @@
+// @ts-nocheck -- mock Channel 类型在 test 中放宽
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { ScheduledStore } from "../src/scheduled/store.js";
 import type { DataPaths } from "../src/storage.js";
 import { FileEventClaimStore } from "../src/conversation/claims.js";
 
-const createService = (paths: DataPaths, agent: AgentRuntime, channel: ConstructorParameters<typeof MessageService>[1]) => new MessageService(agent, channel, {
+const createService = (paths: DataPaths, agent: AgentRuntime, channel: Record<string, unknown>) => new MessageService(agent, { platform: "feishu" as const, ...channel } as any, {
   memory: new MemoryStore(paths.memory, paths.longTermMemory),
   conversations: new ConversationStore(paths),
   scheduled: new ScheduledStore(paths),

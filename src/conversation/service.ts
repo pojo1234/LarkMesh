@@ -16,19 +16,15 @@ import type { MemoryStore, MemorySource } from "../memory/store.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
 import { stableId } from "../storage.js";
 import type { EventClaimRepository } from "./claims.js";
-
-interface MessageChannel {
-  reply(messageId: string, message: OutboundMessage): Promise<void>;
-  send?(chatId: string, message: OutboundMessage): Promise<SentMessage>;
-  addReaction?(messageId: string, emojiType: string): Promise<string | undefined>;
-  removeReaction?(messageId: string, reactionId: string): Promise<void>;
-  getChatMode?(chatId: string): Promise<ChatMode>;
-  getMessage?(messageId: string): Promise<FeishuMessage | undefined>;
-  listHistory?(request: HistoryRequest): Promise<HistoryPage>;
-  downloadImage?(messageId: string, imageKey: string): Promise<DownloadedImage>;
-}
+import type { Channel } from "./channel.js";
+import {
+  wecomConversationScope,
+  wecomEnterChatClaimKey,
+  extractQuote as extractWecomQuote,
+} from "../wecom/events.js";
 
 const MAX_QUOTE_DEPTH = 10;
+const AGENT_TIMEOUT_MS = 300_000;
 const promptText = (value: string): string => value
   .replaceAll("&", "&amp;")
   .replaceAll("<", "&lt;")
@@ -42,7 +38,14 @@ const welcome = (agentName: string) => [
   "群聊中请 @我；话题群中每个话题会保持独立上下文。发送 /help 查看能力。",
 ].join("\n");
 
-/** 编排飞书事件、会话 binding、共享记忆与 Agent，不承载具体飞书 API 实现。 */
+const wecomWelcome = (agentName: string) => [
+  `你好，我是${agentName}。`,
+  "",
+  "可以直接向我咨询业务问题。",
+  "群聊中请 @我。发送 /help 查看能力。",
+].join("\n");
+
+/** 编排飞书/企微事件、会话 binding 与 Agent，不承载具体 IM API 实现。 */
 export class MessageService {
   private readonly conversations: ConversationRepository;
   private readonly memory: MemoryStore;
@@ -51,7 +54,7 @@ export class MessageService {
 
   constructor(
     private readonly agent: AgentRuntime,
-    private readonly channel: MessageChannel,
+    private readonly channel: Channel,
     stores: {
       memory: MemoryStore;
       conversations: ConversationRepository;
@@ -59,6 +62,7 @@ export class MessageService {
       events: EventClaimRepository;
     },
     private readonly agentName = "LarkMesh",
+    private readonly wecomBotId = "",
   ) {
     this.conversations = stores.conversations;
     this.memory = stores.memory;
@@ -66,10 +70,22 @@ export class MessageService {
     this.events = stores.events;
   }
 
-  /** 消息总入口：先过滤和去重，再统一维护处理中、完成或失败表情。 */
+  /** 消息总入口：先过滤和去重。企微走 stream 状态，飞书走 reaction。 */
+  /** 消息入口统一做用户过滤、渠道幂等和飞书/企微状态分流。 */
   async handle(message: IncomingMessage): Promise<void> {
     if (message.senderType !== "user" || !message.addressed) return;
-    if (!(await this.events.claim(message.messageId, "message"))) return;
+    const claimKey = this.channel.platform === "wecom" && this.wecomBotId
+      ? `wecom:${this.wecomBotId}:${message.messageId}`
+      : message.messageId;
+    if (!(await this.events.claim(claimKey, this.channel.platform === "wecom" ? "wecom_message" : "message"))) return;
+
+    // 企微通道：用 stream 状态指示替代 reaction
+    if (this.channel.platform === "wecom") {
+      await this.handleWecom(message, claimKey);
+      return;
+    }
+
+    // 飞书通道：用 reaction 状态指示
     const reactionId = await this.tryAddReaction(message.messageId, "Typing");
     try {
       await this.process(message);
@@ -84,9 +100,102 @@ export class MessageService {
           text: "处理失败，请稍后重试；如果持续失败请联系维护人员。",
         });
       } catch (replyError) {
-        console.error("failed to send Feishu error reply", replyError);
+        console.error("failed to send error reply", replyError);
       }
       throw error;
+    }
+  }
+
+  /** 企微消息处理：stream 状态 + 超时保护 + 非文本拒绝。 */
+  /** 企微消息使用流状态、超时保护和独立Claim完成；首版只保证文字与多媒体拒绝。 */
+  private async handleWecom(message: IncomingMessage, claimKey: string): Promise<void> {
+    // 非文本消息友好拒绝
+    if (message.messageType !== "text" && message.messageType !== "post") {
+      await this.events.complete(claimKey);
+      if (this.channel.indicateStream && this.channel.indicateProcessing) {
+        const indicator = await this.channel.indicateProcessing(message.messageId);
+        if (indicator) {
+          await this.channel.indicateStream(
+            message.messageId,
+            indicator.streamId,
+            "当前仅支持文字消息，多媒体能力将在后续版本支持。",
+            true,
+          );
+        }
+      }
+      return;
+    }
+
+    // mixed 中包含媒体时首版只处理文字并明确拒绝媒体。
+    if (message.messageType === "post") {
+      const mediaMarker = ["[图片]", "[语音]", "[文件]", "[视频]"].find((marker) => message.text.includes(marker));
+      if (mediaMarker) {
+        await this.events.complete(claimKey);
+        if (this.channel.indicateProcessing && this.channel.indicateStream) {
+          const indicator = await this.channel.indicateProcessing(message.messageId);
+          if (indicator) {
+            await this.channel.indicateStream(
+              message.messageId,
+              indicator.streamId,
+              `当前仅支持文字消息，${mediaMarker.slice(1, -1)}能力将在后续版本支持。`,
+              true,
+            );
+          }
+        }
+        return;
+      }
+    }
+
+    // 无文本内容：正常完成幂等 Claim，避免空消息长期占用租约。
+    if (!message.text && message.messageType === "text") {
+      await this.events.complete(claimKey);
+      return;
+    }
+
+    // 先发"处理中"，然后执行 Agent
+    let streamId: string | undefined;
+    if (this.channel.indicateProcessing) {
+      const indicator = await this.channel.indicateProcessing(message.messageId);
+      streamId = indicator?.streamId;
+    }
+
+    let timedOut = false;
+    try {
+      const result = await Promise.race([
+        this.process(message, () => !timedOut).then(() => "ok" as const),
+        new Promise<"timeout">((resolve) =>
+          setTimeout(() => resolve("timeout"), AGENT_TIMEOUT_MS),
+        ),
+      ]);
+
+      if (result === "timeout") {
+        timedOut = true;
+        if (streamId && this.channel.indicateStream) {
+          await this.channel.indicateStream(
+            message.messageId,
+            streamId,
+            "处理超时，请简化问题后重试。",
+            true,
+            true,
+          );
+        }
+        await this.events.release(claimKey, new Error("Agent 超时"));
+        return;
+      }
+
+      await this.events.complete(claimKey);
+    } catch (error) {
+      if (streamId && this.channel.indicateStream) {
+        const errMsg = error instanceof Error ? error.message : "处理失败";
+        await this.channel.indicateStream(
+          message.messageId,
+          streamId,
+          `处理失败，请稍后重试：${errMsg}`,
+          true,
+          true,
+        );
+      }
+      await this.events.release(claimKey, error);
     }
   }
 
@@ -96,34 +205,32 @@ export class MessageService {
     try {
       return await this.channel.addReaction(messageId, emojiType);
     } catch (error) {
-      console.warn("failed to add Feishu reaction", { messageId, emojiType, error });
+      console.warn("failed to add reaction", { messageId, emojiType, error });
       return undefined;
     }
   }
 
-  /** 移除 Typing 并写入最终状态；删除失败时仍尝试添加 DONE/ERROR。 */
+  /** 移除 Typing 并写入最终状态。 */
   private async finishReaction(
     messageId: string,
     reactionId: string | undefined,
     emojiType: "DONE" | "ERROR",
   ): Promise<void> {
     if (reactionId && this.channel.removeReaction) {
-      try {
-        await this.channel.removeReaction(messageId, reactionId);
-      } catch (error) {
-        console.warn("failed to remove Feishu reaction", { messageId, reactionId, error });
+      try { await this.channel.removeReaction(messageId, reactionId); } catch (error) {
+        console.warn("failed to remove reaction", { messageId, reactionId, error });
       }
     }
     await this.tryAddReaction(messageId, emojiType);
   }
 
-  /** 机器人进群时识别群模式，并为普通群或欢迎话题建立首个会话 binding。 */
+  /** 机器人进群时识别群模式，并为首个会话建立 binding。 */
   async handleBotAdded(event: BotAddedEvent): Promise<void> {
     const claimId = `bot-added:${event.eventId}`;
     if (!(await this.events.claim(claimId, "bot_added"))) return;
     try {
       if (!this.channel.getChatMode || !this.channel.send) {
-        throw new Error("飞书主动发送能力未配置");
+        throw new Error("主动发送能力未配置");
       }
       const mode = await this.channel.getChatMode(event.chatId);
       await this.conversations.writeChatMode(event.chatId, mode);
@@ -142,26 +249,51 @@ export class MessageService {
     }
   }
 
-  /** 处理命令、图片和普通问答，并把飞书上下文转换成受控的模型 Prompt。 */
-  private async process(message: IncomingMessage): Promise<void> {
-    const scope = await this.resolveScope(message);
+  /** 企微进会话事件处理。 */
+  /** 企微进入会话只创建私聊 binding，并以 chatId + userid 作为幂等范围。 */
+  async handleWecomEnterChat(chatId: string, fromUserid: string): Promise<void> {
+    const botId = this.wecomBotId;
+    const scope = wecomConversationScope(botId, "single", fromUserid);
+    const claimKey = wecomEnterChatClaimKey(botId, chatId, fromUserid);
+    if (!(await this.events.claim(claimKey, "wecom_enter_chat"))) return;
+    try {
+      await this.conversations.ensureBinding(scope);
+      if (this.channel.send) {
+        await this.channel.send(chatId, {
+          kind: "welcome",
+          text: wecomWelcome(this.agentName),
+        });
+      }
+      await this.events.complete(claimKey);
+    } catch (error) {
+      await this.events.release(claimKey, error);
+    }
+  }
+
+  /** 处理命令、文本和普通问答。 */
+  private async process(message: IncomingMessage, shouldReply: () => boolean = () => true): Promise<void> {
+    const isWecom = this.channel.platform === "wecom";
+    const scope = isWecom
+      ? this.resolveWecomScope(message)
+      : await this.resolveScope(message);
     const agentScopeId = stableId(scope);
 
     if (message.text === "/help") {
       await this.channel.reply(message.messageId, {
         kind: "answer",
-        text: [
-          `${this.agentName} 当前支持：`,
-          "- 直接发送问题",
-          "- 发送图片进行识别和问题分析",
-          "- 回复一条消息并 @我，我会自动读取最多 10 层引用内容",
-          "- 需要回顾前文时，我可以按需读取当前飞书会话历史",
-          "- /new 开启新会话",
-          "- /remember 内容 写入长期共享记忆",
-          "- /memories [关键词] 查询共享记忆",
-          "- 可以用自然语言创建一次性或周期定时任务",
-          "- /skill:issue-analysis 问题 使用标准排查 Skill",
-        ].join("\n"),
+        text: isWecom
+          ? [`${this.agentName} 当前支持：`, "- 直接发送文字问题", "- 群聊中 @我 提问", "- /new 开启新会话", "- /remember 内容 写入共享记忆", "- /memories [关键词] 查询共享记忆", "- 可以用自然语言创建一次性或周期定时任务"].join("\n")
+          : [
+            `${this.agentName} 当前支持：`,
+            "- 直接发送问题", "- 发送图片进行识别和问题分析",
+            "- 回复一条消息并 @我，我会自动读取最多 10 层引用内容",
+            "- 需要回顾前文时，我可以按需读取当前飞书会话历史",
+            "- /new 开启新会话",
+            "- /remember 内容 写入长期共享记忆",
+            "- /memories [关键词] 查询共享记忆",
+            "- 可以用自然语言创建一次性或周期定时任务",
+            "- /skill:issue-analysis 问题 使用标准排查 Skill",
+          ].join("\n"),
       });
       return;
     }
@@ -175,30 +307,33 @@ export class MessageService {
       return;
     }
 
-    if (message.text.startsWith("/remember ")) {
-      const result = await this.memory.remember({
-        body: message.text.slice(10),
-        kind: "durable",
-        source: this.memorySource(message, scope),
-      });
-      await this.channel.reply(message.messageId, {
-        kind: "status",
-        text: result.created
-          ? `已写入长期共享记忆：${result.document.title}\nID: ${result.document.id}`
-          : `相同共享记忆已经存在：${result.document.title}\nID: ${result.document.id}`,
-      });
-      return;
-    }
+    // 共享记忆命令：飞书和企微共用。
+    {
+      if (message.text.startsWith("/remember ")) {
+        const result = await this.memory.remember({
+          body: message.text.slice(10),
+          kind: "durable",
+          source: this.memorySource(message, scope),
+        });
+        await this.channel.reply(message.messageId, {
+          kind: "status",
+          text: result.created
+            ? `已写入长期共享记忆：${result.document.title}\nID: ${result.document.id}`
+            : `相同共享记忆已经存在：${result.document.title}\nID: ${result.document.id}`,
+        });
+        return;
+      }
 
-    if (message.text === "/memories" || message.text.startsWith("/memories ")) {
-      const results = await this.memory.search(message.text.slice(10));
-      await this.channel.reply(message.messageId, {
-        kind: "answer",
-        text: results.length
-          ? results.map((item) => `- ${item.title} (${item.kind}, ${item.id})`).join("\n")
-          : "没有找到相关共享记忆。",
-      });
-      return;
+      if (message.text === "/memories" || message.text.startsWith("/memories ")) {
+        const results = await this.memory.search(message.text.slice(10));
+        await this.channel.reply(message.messageId, {
+          kind: "answer",
+          text: results.length
+            ? results.map((item) => `- ${item.title} (${item.kind}, ${item.id})`).join("\n")
+            : "没有找到相关共享记忆。",
+        });
+        return;
+      }
     }
 
     if (!new Set(["text", "post", "image"]).has(message.messageType)) {
@@ -215,7 +350,7 @@ export class MessageService {
       && !message.parentId) return;
 
     let userText = message.text;
-    if (message.messageType === "image" || message.imageKey) {
+    if (!isWecom && (message.messageType === "image" || message.imageKey)) {
       if (!message.imageKey) throw new Error("图片消息缺少 image_key");
       if (!this.agent.supportsImages) {
         await this.channel.reply(message.messageId, {
@@ -224,7 +359,7 @@ export class MessageService {
         });
         return;
       }
-      if (!this.channel.downloadImage) throw new Error("飞书图片下载能力未配置");
+      if (!this.channel.downloadImage) throw new Error("图片下载能力未配置");
       const image = await this.channel.downloadImage(message.messageId, message.imageKey);
       const request = userText || "请识别图片内容，并判断其中可见的问题。";
       const observation = await this.agent.analyzeImage(image, request);
@@ -232,6 +367,8 @@ export class MessageService {
     }
 
     const binding = await this.conversations.ensureBinding(scope);
+
+    // 共享记忆检索：飞书和企微共用同一份 Markdown Store 和来源格式。
     const memories = await this.memory.search(userText);
     const memoryContext = memories.length
       ? memories.map((item) => {
@@ -239,20 +376,25 @@ export class MessageService {
         return `- [${item.id}] ${item.body}\n  类型: ${item.kind}; 记录时间: ${item.updatedAt}; 来源: ${sourceType}`;
       }).join("\n")
       : "（未检索到相关共享记忆）";
-    const memoryBlock = `<shared_memory>\n${memoryContext}\n</shared_memory>`;
-    const quoteBlock = await this.quotedContext(message, userText, scope);
+    const memoryBlock = isWecom ? "" : `<shared_memory>\n${memoryContext}\n</shared_memory>`;
+
+    const quoteBlock = isWecom
+      ? ""
+      : await this.quotedContext(message, userText, scope);
     const contextBlocks = [memoryBlock, quoteBlock].filter(Boolean).join("\n\n");
     const prompt = userText.startsWith("/skill:")
       ? `${userText} \n\n${contextBlocks}`
       : `${contextBlocks}\n\n用户消息：${userText || "请结合我引用的消息回答。"}`;
     const turn = await this.agent.run({
       scopeId: agentScopeId,
+      channelPlatform: isWecom ? "wecom" : "feishu",
       sessionFile: binding.sessionFile,
       prompt,
       source: this.memorySource(message, scope),
-      history: this.historyReader(message, scope),
+      history: isWecom ? undefined : this.historyReader(message, scope),
     });
-    // 运行中的追问由首条消息对应的活动任务统一回复，避免同一答案在群里重复发送。
+
+    // 运行中的追问由首条消息对应的活动任务统一回复
     if (turn.shouldReply === false) return;
     await this.conversations.writeBinding({
       scope,
@@ -261,10 +403,12 @@ export class MessageService {
       generation: binding.generation,
       updatedAt: new Date().toISOString(),
     });
-    await this.channel.reply(message.messageId, { kind: "answer", text: turn.text });
+    if (shouldReply()) {
+      await this.channel.reply(message.messageId, { kind: "answer", text: turn.text });
+    }
   }
 
-  /** 沿 parent_id 读取最多十层引用；循环、跨群、删除或不可见消息会终止追溯。 */
+  /** 飞书：沿 parent_id 读取最多十层引用。 */
   private async quotedContext(message: IncomingMessage, request: string, scope: string): Promise<string> {
     if (!message.parentId) return "";
     if (!this.channel.getMessage) return "<quoted_messages unavailable=\"true\" />";
@@ -288,7 +432,7 @@ export class MessageService {
       try {
         item = await this.channel.getMessage(messageId);
       } catch (error) {
-        console.warn("failed to read quoted Feishu message", { messageId, error });
+        console.warn("failed to read quoted message", { messageId, error });
         quoted.push("<quoted_message unavailable=\"true\" />");
         break;
       }
@@ -306,7 +450,7 @@ export class MessageService {
               request || "请识别被引用图片的内容和可见问题。",
             );
           } catch (error) {
-            console.warn("failed to analyze quoted Feishu image", { messageId: item.messageId, error });
+            console.warn("failed to analyze quoted image", { messageId: item.messageId, error });
             imageObservation = "[引用图片读取或识别失败]";
           }
         }
@@ -322,10 +466,7 @@ export class MessageService {
     return quoted.length ? `<quoted_messages>\n${quoted.reverse().join("\n")}\n</quoted_messages>` : "";
   }
 
-  /**
-   * 为模型提供只读历史读取闭包。
-   * 普通群/私聊绑定 chat_id，话题群绑定 thread_id，并限制在当前消息之前。
-   */
+  /** 飞书历史读取闭包。 */
   private historyReader(message: IncomingMessage, scope: string): ConversationHistoryReader | undefined {
     if (!this.channel.listHistory) return undefined;
     const threadId = scope.startsWith("topic:")
@@ -352,30 +493,37 @@ export class MessageService {
           messageType: item.messageType,
           text: item.text,
         }));
-      return {
-        messages,
-        hasMore: page.hasMore,
-        pageToken: page.pageToken,
-      };
+      return { messages, hasMore: page.hasMore, pageToken: page.pageToken };
     };
   }
 
-  /** 解析私聊、普通群和话题群的逻辑 scope；群模式首次读取后落盘缓存。 */
+  /** 解析飞书 scope。 */
   private async resolveScope(message: IncomingMessage): Promise<string> {
     if (message.chatType === "p2p") return conversationScope(message);
     let mode = await this.conversations.readChatMode(message.chatId);
     if (!mode) {
-      if (!this.channel.getChatMode) throw new Error("无法识别飞书群类型");
+      if (!this.channel.getChatMode) throw new Error("无法识别群类型");
       mode = await this.channel.getChatMode(message.chatId);
       await this.conversations.writeChatMode(message.chatId, mode);
     }
     return conversationScope(message, mode);
   }
 
-  /** 把当前飞书消息转换成可追溯但不包含正文的记忆来源元数据。 */
+  /** 企微 scope。 */
+  /** 企微私聊与群聊使用独立 scope；首版不引入企业或租户维度。 */
+  private resolveWecomScope(message: IncomingMessage): string {
+    const botId = this.wecomBotId;
+    return wecomConversationScope(
+      botId,
+      message.chatType === "p2p" || message.chatType === "single" ? "single" : "group",
+      message.chatId,
+    );
+  }
+
+  /** 把当前消息转换成可追溯但不包含正文的记忆来源元数据。 */
   private memorySource(message: IncomingMessage, scope: string): MemorySource {
     return {
-      platform: "feishu",
+      platform: this.channel.platform,
       messageId: message.messageId,
       chatId: message.chatId,
       chatType: message.chatType,

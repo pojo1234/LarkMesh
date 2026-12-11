@@ -134,7 +134,7 @@ test("runs a due task once, pushes its result, and attaches it to the conversati
       schedule: { kind: "at", at: scheduledAt },
       instruction: "检查系统状态",
       creatorOpenId: "ou_owner",
-      delivery: { chatId: "oc_group", scope: "group:oc_group" },
+      delivery: { channel: "feishu", chatId: "oc_group", scope: "group:oc_group" },
       enabled: true,
       nextRunAt: scheduledAt,
       createdAt: scheduledAt,
@@ -144,7 +144,7 @@ test("runs a due task once, pushes its result, and attaches it to the conversati
     const scheduler = new ScheduledTaskScheduler(
       store,
       jobs,
-      new ScheduledTaskRunner(store, agent, publisher),
+      new ScheduledTaskRunner(store, agent, new Map([["feishu", publisher]])),
     );
     await scheduler.tick(new Date("2026-12-07T01:00:01.000Z"));
     await scheduler.tick(new Date("2026-12-07T01:00:02.000Z"));
@@ -221,18 +221,18 @@ test("records and announces a scheduled execution failure", async () => {
       schedule: { kind: "at", at: run.scheduledAt },
       instruction: "检查系统状态",
       creatorOpenId: "ou_owner",
-      delivery: { chatId: "oc_group", scope: "group:oc_group" },
+      delivery: { channel: "feishu", chatId: "oc_group", scope: "group:oc_group" },
       enabled: false,
       nextRunAt: run.scheduledAt,
       createdAt: run.scheduledAt,
       updatedAt: run.scheduledAt,
     };
-    const runner = new ScheduledTaskRunner(store, agent, {
+    const runner = new ScheduledTaskRunner(store, agent, new Map([["feishu", {
       async sendScheduled(_target, message) {
         announcements.push(message.text);
         return { messageId: "om_failed" };
       },
-    });
+    }]]));
     await assert.rejects(runner.execute(job, run), /model unavailable/);
     assert.equal((await store.readRun(run.id))?.status, "failed");
     assert.match(announcements[0] ?? "", /执行失败/);
