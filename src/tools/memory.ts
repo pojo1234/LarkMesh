@@ -9,7 +9,7 @@ function memoryWriteTool(memory: MemoryStore, source: () => MemorySource) {
   return defineTool({
     name: "memory_write",
     label: "记录共享业务记忆",
-    description: "仅在出现明确且未来会复用的业务知识时调用。不要保存临时讨论、推测、聊天记录、凭据或个人敏感信息。",
+    description: "用户明确提供或确认可跨会话复用的事实、规则、决策、约束或长期偏好时，主动写入。稳定知识选 durable，近期进展选 daily。每条记忆应独立可理解。不要保存寒暄、临时排查、未确认推测、模型自行生成的结论、聊天记录、凭据或个人敏感信息。",
     parameters: Type.Object({
       kind: Type.Union([Type.Literal("daily"), Type.Literal("durable")]),
       title: Type.String({ minLength: 1, maxLength: 80 }),

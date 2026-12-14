@@ -40,18 +40,19 @@ export async function readAttachmentText(filename: string, data: Buffer): Promis
   return text;
 }
 
-export async function transcribeAttachment(filename: string, data: Buffer): Promise<string> {
-  const url = process.env.LARKMESH_TRANSCRIPTION_URL?.trim();
+export async function transcribeAttachment(filename: string, data: Buffer, settings?: { url?: string; model: string; apiKey?: string }): Promise<string> {
+  const url = settings ? settings.url : process.env.LARKMESH_TRANSCRIPTION_URL?.trim();
   if (!url) throw new Error("语音转写未配置 LARKMESH_TRANSCRIPTION_URL");
   if (data.length > 10 * 1024 * 1024) throw new Error("语音不能超过 10 MB");
   const form = new FormData();
   form.set("file", new Blob([Uint8Array.from(data)]), basename(filename));
-  form.set("model", process.env.LARKMESH_TRANSCRIPTION_MODEL?.trim() || "whisper-1");
-  const key = process.env.LARKMESH_TRANSCRIPTION_API_KEY?.trim();
+  form.set("model", settings?.model ?? (process.env.LARKMESH_TRANSCRIPTION_MODEL?.trim() || "whisper-1"));
+  const key = settings ? settings.apiKey : process.env.LARKMESH_TRANSCRIPTION_API_KEY?.trim();
   const response = await fetch(url, {
     method: "POST",
     body: form,
     headers: key ? { Authorization: `Bearer ${key}` } : undefined,
+    redirect: "error",
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(`语音转写失败，HTTP ${response.status}`);

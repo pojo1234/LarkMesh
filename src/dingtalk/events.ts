@@ -13,12 +13,31 @@ const messageTypes = new Map([
   ["file", "file"], ["audio", "audio"], ["video", "media"],
 ]);
 
+// 两种下载码可能指向同一张图。保留候选顺序，避免上层将其当作两张图片。
+function pictureKey(content: Record<string, unknown>): string | undefined {
+  const primary = string(content.downloadCode);
+  const alternate = string(content.pictureDownloadCode);
+  return primary && alternate && primary !== alternate
+    ? JSON.stringify([primary, alternate])
+    : primary || alternate;
+}
+
+export function pictureDownloadCodes(key: string): string[] {
+  // 钉钉的原始下载码不是 JSON 数组，单一码仍按原样传递。
+  if (!key.startsWith("[")) return [key];
+  const codes: unknown = JSON.parse(key);
+  if (!Array.isArray(codes) || codes.length !== 2 || !codes.every((code) => typeof code === "string" && code)) {
+    throw new Error("钉钉图片下载凭证无效");
+  }
+  return codes;
+}
+
 /** 富文本按原顺序保留图片和文本；钉钉引用的 content 也可能是 JSON 字符串。 */
 function richContent(content: Record<string, unknown>) {
   const entries = Array.isArray(content.richText) ? content.richText.map(object) : [];
   const text = entries.map((item) => string(item.text) ?? "").join("");
   const imageKeys = entries.flatMap((item) => {
-    const key = string(item.pictureDownloadCode) ?? string(item.downloadCode);
+    const key = pictureKey(item);
     return key ? [key] : [];
   });
   return { text, imageKeys };
@@ -38,7 +57,8 @@ function normalizeQuote(raw: unknown): QuotedMessage | undefined {
   }
   const rich = richContent(content);
   const key = string(content.downloadCode) ?? string(content.pictureDownloadCode);
-  const imageKeys = type === "picture" && key ? [key] : rich.imageKeys;
+  const image = type === "picture" ? pictureKey(content) : undefined;
+  const imageKeys = image ? [image] : rich.imageKeys;
   const attachment = key && (type === "file" || (type === "audio" && !string(content.recognition)?.trim()))
     ? { kind: type, key, name: string(content.fileName) } as const : undefined;
   const text = type === "richText" ? rich.text
@@ -73,7 +93,8 @@ export function normalizeDingtalkMessage(raw: unknown): IncomingMessage | undefi
   const type = string(data.msgtype) ?? "unknown";
   const downloadCode = string(content.downloadCode) ?? string(content.pictureDownloadCode);
   const rich = richContent(content);
-  const imageKeys = type === "picture" && downloadCode ? [downloadCode] : rich.imageKeys;
+  const image = type === "picture" ? pictureKey(content) : undefined;
+  const imageKeys = image ? [image] : rich.imageKeys;
   const textContent = object(data.text);
   const text = type === "richText" ? rich.text : string(textContent.content) ?? "";
   const quote = normalizeQuote(textContent.repliedMsg ?? data.repliedMsg);

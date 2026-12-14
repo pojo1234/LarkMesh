@@ -38,7 +38,7 @@ test("loads the LarkMesh project settings and configurable agent name", () => {
   assert.equal(config.pi.provider, "aigateway");
 });
 
-test("loads Workspace and Skill directories only as a complete pair", () => {
+test("loads an optional Workspace Skill directory when a Workspace is configured", () => {
   const config = loadConfig({
     ...database,
     LARKMESH_WORKSPACE_DIR: "local-life-workspace",
@@ -46,8 +46,9 @@ test("loads Workspace and Skill directories only as a complete pair", () => {
   });
   assert.match(config.workspace?.rootDir ?? "", /local-life-workspace$/);
   assert.match(config.workspace?.skillsDir ?? "", /local-life-workspace\/.agents\/skills$/);
+  assert.equal(loadConfig({ ...database, LARKMESH_WORKSPACE_DIR: "local-life-workspace" }).workspace?.skillsDir, undefined);
   assert.throws(
-    () => loadConfig({ ...database, LARKMESH_WORKSPACE_DIR: "local-life-workspace" }),
-    /必须同时配置/,
+    () => loadConfig({ ...database, LARKMESH_WORKSPACE_SKILLS_DIR: "local-life-workspace/.agents/skills" }),
+    /必须配置 LARKMESH_WORKSPACE_DIR/,
   );
 });

@@ -1,13 +1,22 @@
+import { BotSettingsStore, applyBotSettings, describeBotSettings, parseBotSettings, settingsFor } from "./admin/bot-settings.js";
+import { createShutdown } from "./shutdown.js";
+import { createAdminHandler } from "./admin/http.js";
+import { AdminStore } from "./admin/store.js";
+import { accessFor, channels } from "./admin/policy.js";
+import type { MemorySource } from "./memory/store.js";
 import { DingtalkGateway } from "./dingtalk/client.js";
 import { createDingtalkDirectoryTool } from "./tools/dingtalk/directory.js";
 import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "./tools/dingtalk/tables.js";
 import { createDingtalkImTool } from "./tools/dingtalk/im.js";
 import type { ChannelPlatform } from "./conversation/channel.js";
+import { ChannelLifecycle } from "./conversation/channel-lifecycle.js";
+import type { ToolFactory } from "./tools/types.js";
 import { createServer, type ServerResponse } from "node:http";
 import { stat } from "node:fs/promises";
 import { PiAgent } from "./agent/pi.js";
 import { DisabledAgent } from "./agent/runtime.js";
-import { loadConfig } from "./config.js";
+import { resolve } from "node:path";
+import { ServiceSettingsStore } from "./admin/service-settings.js";
 import { createDatabase, verifyDatabase } from "./database.js";
 import { PostgresConversationStore } from "./conversation/repository.js";
 import { FeishuGateway } from "./feishu/client.js";
@@ -30,79 +39,96 @@ import { PostgresEventClaimStore } from "./conversation/claims.js";
 import { WecomGateway } from "./wecom/client.js";
 
 // 加载配置
-const config = loadConfig();
+const services = await ServiceSettingsStore.open(resolve(process.env.LARKMESH_DATA_DIR ?? ".data"));
+const config = services.load(process.env);
 if (config.workspace) {
   const [workspace, skills] = await Promise.all([
     stat(config.workspace.rootDir),
-    stat(config.workspace.skillsDir),
+    config.workspace.skillsDir ? config.workspace.skillsDir ? stat(config.workspace.skillsDir) : undefined : undefined,
   ]);
-  if (!workspace.isDirectory() || !skills.isDirectory()) {
+  if (!workspace.isDirectory() || (skills && !skills.isDirectory())) {
     throw new Error("配置的 Workspace 和 Skill 路径必须都是目录");
   }
 }
 const database = createDatabase(config.databaseUrl, config.databaseSslMode);
 await verifyDatabase(database);
+const adminStore = new AdminStore(database);
+let policy = await adminStore.loadPolicy().catch((error: { code?: string }) => {
+  if (error.code !== "42P01") throw error;
+  console.warn("管理后台未初始化，请执行 004_create_admin_console.sql 后重启");
+  return undefined;
+});
 const paths = await initDataPaths(config.dataDir, false);
+const botSettings = await BotSettingsStore.open(paths.root);
+for (const channel of channels) {
+  const saved = botSettings.get(channel);
+  if (saved) applyBotSettings(config, channel, saved);
+}
+
+function configured(channel: ChannelPlatform): boolean {
+  const { id, secret } = settingsFor(config, channel);
+  return Boolean(id && secret);
+}
+
+const enabled = (channel: ChannelPlatform) => configured(channel) &&
+  (policy?.settings[channel].enabled ?? config[channel].enabled);
+const access = (source: Pick<MemorySource, "platform" | "chatId" | "senderOpenId">) =>
+  enabled(source.platform) && (!policy || accessFor(policy.settings, source));
+const connections = new ChannelLifecycle<{
+  feishu: FeishuGateway;
+  wecom: WecomGateway;
+  dingtalk: DingtalkGateway;
+}>((channel) => console.error("渠道连接启动或关闭失败", { channel }));
+const recordActivity = policy ? adminStore.record.bind(adminStore) : undefined;
 const conversations = new PostgresConversationStore(database);
 const scheduledStore = new PostgresScheduledStore(database);
 const events = new PostgresEventClaimStore(database);
 const scheduledJobs = new ScheduledJobService(scheduledStore);
-const feishu = new FeishuGateway(config.feishu, config.agentName);
-const wecomGateway = config.wecom.enabled
-  ? new WecomGateway(config.wecom, config.agentName)
-  : undefined;
-const dingtalk = config.dingtalk.enabled ? new DingtalkGateway(config.dingtalk) : undefined;
-const hasChannel = config.feishu.enabled || config.wecom.enabled || config.dingtalk.enabled;
 const memory = new MemoryStore(paths.memory, paths.longTermMemory);
-const baseTools = createToolFactory(
-  memory,
-  scheduledJobs,
-  config.feishu.enabled ? createFeishuTools(feishu, config.workspace?.rootDir ?? paths.workspaces) : [],
-  wecomGateway
-    ? (source) => createWecomToolsForGateway(wecomGateway, source)
-    : undefined,
-  (source) => createSendAttachmentTool(
-    new WorkspaceFiles(config.workspace?.rootDir ?? paths.workspaces),
-    (kind, name, data) => {
-      const current = source();
-      if (current.platform === "dingtalk") {
-        if (!dingtalk) throw new Error("钉钉未启用");
-        return dingtalk.sendAttachment({ id: current.chatId, kind: current.chatType === "p2p" ? "dm" : "group" }, kind, name, data);
-      }
-      if (current.platform === "wecom") {
-        if (!wecomGateway) throw new Error("企微未启用");
-        return wecomGateway.replyAttachment(current.messageId, kind, name, data);
-      }
-      if (!config.feishu.enabled) throw new Error("飞书未启用");
-      return feishu.replyAttachment(current.messageId, kind, name, data, current.scope.startsWith("topic:"));
-    },
-  ),
-);
+const workspaceRoot = config.workspace?.rootDir ?? paths.workspaces;
+const workspaceFiles = new WorkspaceFiles(workspaceRoot);
 const selections = new SelectionRequests();
-const tools: typeof baseTools = (current) => {
-  const builtIn = baseTools(current);
-  if (current().channelPlatform === "dingtalk" && dingtalk) {
+
+function currentGateway<K extends ChannelPlatform>(channel: K) {
+  const gateway = connections.get(channel);
+  if (!gateway || !enabled(channel)) throw new Error("当前渠道未启用");
+  return gateway;
+}
+
+const tools: ToolFactory = (current) => {
+  const request = current();
+  const platform = request.channelPlatform;
+  const feishu = platform === "feishu" ? currentGateway("feishu") : undefined;
+  const wecom = platform === "wecom" ? currentGateway("wecom") : undefined;
+  const dingtalk = platform === "dingtalk" ? currentGateway("dingtalk") : undefined;
+  const base = createToolFactory(
+    memory,
+    scheduledJobs,
+    feishu ? createFeishuTools(feishu, workspaceRoot) : [],
+    wecom ? (source) => createWecomToolsForGateway(wecom, source) : undefined,
+    (source) => createSendAttachmentTool(workspaceFiles, (kind, name, data) => {
+      const message = source();
+      if (message.platform === "dingtalk") return currentGateway("dingtalk").sendAttachment({
+        id: message.chatId, kind: message.chatType === "p2p" ? "dm" : "group",
+      }, kind, name, data);
+      if (message.platform === "wecom") return currentGateway("wecom").replyAttachment(message.messageId, kind, name, data);
+      return currentGateway("feishu").replyAttachment(message.messageId, kind, name, data, message.scope.startsWith("topic:"));
+    }),
+  )(current);
+  if (dingtalk) {
     const source = () => current().source;
-    builtIn.push(
-      createDingtalkDirectoryTool(dingtalk),
-      createDingtalkSheetsTool(dingtalk, source),
-      createDingtalkAiTableTool(dingtalk, source),
-    );
-    if (current().allowScheduling === false) return builtIn;
-    builtIn.push(createDingtalkImTool(dingtalk, () => current().source));
-    if (!config.dingtalk.cardsEnabled) return builtIn;
+    base.push(createDingtalkDirectoryTool(dingtalk), createDingtalkSheetsTool(dingtalk, source), createDingtalkAiTableTool(dingtalk, source));
+    if (request.allowScheduling === false) return base;
+    base.push(createDingtalkImTool(dingtalk, source));
+    if (!config.dingtalk.cardsEnabled) return base;
   }
-  if (current().allowScheduling === false) return builtIn;
-  return [...builtIn, createSelectionTool(selections, current, (source, card) => {
-    if (source.platform === "dingtalk") {
-      if (!dingtalk) throw new Error("钉钉未启用");
-      return dingtalk.publishSelection({ id: source.chatId, kind: source.chatType === "p2p" ? "dm" : "group" }, card);
-    }
-    if (source.platform === "wecom") {
-      if (!wecomGateway) throw new Error("企微未启用");
-      return wecomGateway.publishSelection(source.chatId, card);
-    }
-    return feishu.publishSelection(source.messageId, card, source.scope.startsWith("topic:"));
+  if (request.allowScheduling === false) return base;
+  return [...base, createSelectionTool(selections, current, (source, card) => {
+    if (source.platform === "dingtalk") return currentGateway("dingtalk").publishSelection({
+      id: source.chatId, kind: source.chatType === "p2p" ? "dm" : "group",
+    }, card);
+    if (source.platform === "wecom") return currentGateway("wecom").publishSelection(source.messageId, card);
+    return currentGateway("feishu").publishSelection(source.messageId, card, source.scope.startsWith("topic:"));
   })];
 };
 const agent = config.pi.enabled
@@ -112,63 +138,137 @@ const agent = config.pi.enabled
     config.skillsDir,
     conversations,
     tools,
-    conversationInstructions(config.agentName),
+    (channel) => conversationInstructions(config.agentName, services.assistantInstructions, channel),
     config.workspace,
   )
   : new DisabledAgent(config.agentName);
-const botOpenId = await feishu.resolveBotOpenId();
-
-// 飞书通道
-let feishuService: MessageService | undefined;
-if (config.feishu.enabled) {
-  feishuService = new MessageService(agent, feishu, {
-    memory, conversations, scheduled: scheduledStore, events,
-  }, config.agentName, "", (scope) => selections.isWaiting("feishu", scope));
-}
-
-// 企微通道
-let wecomService: MessageService | undefined;
-if (wecomGateway) {
-  wecomService = new MessageService(agent, wecomGateway, {
-    memory, conversations, scheduled: scheduledStore, events,
-  }, config.agentName, config.wecom.botId, (scope) => selections.isWaiting("wecom", scope));
-}
-
-const dingtalkService = dingtalk ? new MessageService(agent, dingtalk, {
-  memory, conversations, scheduled: scheduledStore, events,
-}, config.agentName, dingtalk.robotCode, (scope) => selections.isWaiting("dingtalk", scope)) : undefined;
-
+const publishers = new Map<ChannelPlatform, ScheduledPublisher>(channels.map((channel) => [
+  channel, { sendScheduled: (target, message) => currentGateway(channel).sendScheduled(target, message) },
+]));
 const scheduler = new ScheduledTaskScheduler(
-  scheduledStore,
-  scheduledJobs,
-  new ScheduledTaskRunner(scheduledStore, agent, (() => {
-    const publishers = new Map<ChannelPlatform, ScheduledPublisher>();
-    publishers.set("feishu", feishu);
-    if (wecomGateway) publishers.set("wecom", wecomGateway);
-    if (dingtalk) publishers.set("dingtalk", dingtalk);
-    return publishers;
-  })()),
+  scheduledStore, scheduledJobs,
+  new ScheduledTaskRunner(scheduledStore, agent, publishers, access, recordActivity),
+  1_000, enabled,
 );
+
+function createMessageService(channel: FeishuGateway | WecomGateway | DingtalkGateway, botId = "") {
+  return new MessageService(agent, channel, {
+    memory, conversations, scheduled: scheduledStore, events, access, recordActivity, transcription: config.transcription,
+  }, config.agentName, botId, (scope) => selections.isWaiting(channel.platform, scope));
+}
+
+function reconcileChannels(): void {
+  for (const channel of channels) {
+    if (!enabled(channel)) {
+      connections.disable(channel);
+      selections.cancelChannel(channel);
+    }
+  }
+  if (enabled("feishu")) connections.enable("feishu", () => new FeishuGateway({ ...config.feishu, enabled: true }, config.agentName), async (gateway, current) => {
+    const botOpenId = await gateway.resolveBotOpenId();
+    if (!current()) return;
+    const service = createMessageService(gateway);
+    gateway.start({
+      onSelection: (userId, token) => current() ? selections.select({ platform: "feishu", userId, token }) : "unavailable",
+      onBotAdded: async (raw) => {
+        const event = normalizeBotAddedEvent(raw);
+        if (current() && access({ platform: "feishu", chatId: event.chatId })) await service.handleBotAdded(event);
+      },
+      onMessage: async (raw) => { if (current()) await service.handle(normalizeFeishuEvent(raw, botOpenId)); },
+    });
+  });
+  if (enabled("wecom")) connections.enable("wecom", () => new WecomGateway({ ...config.wecom, enabled: true }, config.agentName), (gateway, current) => {
+    const service = createMessageService(gateway, config.wecom.botId);
+    gateway.start({
+      onSelection: (userId, token) => current() ? selections.select({ platform: "wecom", userId, token }) : "unavailable",
+      onMessage: async (message) => { if (current()) await service.handle(message); },
+      onEnterChat: async (chatId, fromUserId) => {
+        if (current() && access({ platform: "wecom", chatId, senderOpenId: fromUserId })) {
+          await service.handleWecomEnterChat(chatId, fromUserId);
+        }
+      },
+    });
+  });
+  if (enabled("dingtalk")) connections.enable("dingtalk", () => new DingtalkGateway(config.dingtalk), (gateway, current) => {
+    const service = createMessageService(gateway, gateway.robotCode);
+    gateway.start(
+      async (message) => { if (current()) await service.handle(message); },
+      (userId, token) => current() ? selections.select({ platform: "dingtalk", userId, token }) : "unavailable",
+    );
+  });
+  if (config.pi.enabled && channels.some(enabled)) scheduler.start();
+  else scheduler.stop();
+}
 
 const json = (response: ServerResponse, status: number, body: unknown): void => {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(body));
 };
 
+const admin = createAdminHandler({
+  available: policy !== undefined,
+  canEnable: configured,
+  botSettings: {
+    describe: (channel) => describeBotSettings(config, channel, Boolean(botSettings.get(channel))),
+    async save(channel, input) {
+      const next = await botSettings.update(channel, (saved) =>
+        parseBotSettings(channel, input, saved ?? settingsFor(config, channel)));
+      const changed = JSON.stringify(settingsFor(config, channel)) !== JSON.stringify(next);
+      applyBotSettings(config, channel, next);
+      if (changed) {
+        connections.disable(channel);
+        selections.cancelChannel(channel);
+      }
+      reconcileChannels();
+      return describeBotSettings(config, channel, true);
+    },
+  },
+  serviceSettings: {
+    describe: () => services.describe(config),
+    save: (section, input) => services.save(section, input, config),
+    testModel: (input) => services.testModel(input, config),
+  },
+  store: adminStore,
+  jobs: scheduledStore,
+  service: scheduledJobs,
+  snapshot: () => policy!,
+  apply: (snapshot) => {
+    if (!policy || snapshot.revision > policy.revision) {
+      policy = snapshot;
+      reconcileChannels();
+    }
+  },
+  runtime: () => ({
+    agentName: config.agentName,
+    channels: channels.map((id) => ({
+      id,
+      configured: configured(id),
+      enabled: enabled(id),
+      state: !enabled(id) ? "idle" : !connections.get(id) ? "failed"
+        : id === "feishu" ? connections.get(id)?.connectionState ?? "connecting"
+        : connections.get(id)?.isConnected ? "connected" : "connecting",
+      cards: id === "dingtalk" ? config.dingtalk.cardsEnabled : undefined,
+    })),
+    model: { enabled: config.pi.enabled, provider: config.pi.provider, modelId: config.pi.modelId, thinking: config.pi.thinkingLevel, vision: config.pi.vision },
+    scheduler: config.pi.enabled && channels.some(enabled),
+  }),
+});
+
 const server = createServer(async (request, response) => {
   try {
+    if (await admin(request, response)) return;
     if (request.method === "GET" && request.url === "/health") return json(response, 200, { status: "ok" });
     if (request.method === "GET" && request.url === "/ready") {
       return json(response, 200, {
         status: "ready",
         piEnabled: config.pi.enabled,
-        feishuEnabled: config.feishu.enabled,
-        wecomEnabled: config.wecom.enabled,
-        wecomConnected: wecomGateway?.isConnected ?? false,
-        wecomAuthenticated: wecomGateway?.isAuthenticated ?? false,
-        dingtalkEnabled: config.dingtalk.enabled,
-        dingtalkConnected: dingtalk?.isConnected ?? false,
-        schedulerEnabled: config.pi.enabled && hasChannel,
+        feishuEnabled: enabled("feishu"),
+        wecomEnabled: enabled("wecom"),
+        wecomConnected: connections.get("wecom")?.isConnected ?? false,
+        wecomAuthenticated: connections.get("wecom")?.isAuthenticated ?? false,
+        dingtalkEnabled: enabled("dingtalk"),
+        dingtalkConnected: connections.get("dingtalk")?.isConnected ?? false,
+        schedulerEnabled: config.pi.enabled && channels.some(enabled),
       });
     }
     return json(response, 404, { error: "not_found" });
@@ -180,41 +280,15 @@ const server = createServer(async (request, response) => {
 
 server.listen(config.port, config.host, () => {
   console.info(`LarkMesh listening on ${config.host}:${config.port}`, { dataDir: config.dataDir });
-  // 飞书会话启动
-  if (config.feishu.enabled && feishuService) {
-    feishu.start({
-      onSelection: (userId, token) => selections.select({ platform: "feishu", userId, token }),
-      onBotAdded: async (raw) => feishuService!.handleBotAdded(normalizeBotAddedEvent(raw)),
-      onMessage: async (raw) => feishuService!.handle(normalizeFeishuEvent(raw, botOpenId)),
-    });
-  }
-  // 企微会话启动
-  if (config.wecom.enabled && wecomGateway && wecomService) {
-    wecomGateway.start({
-      onSelection: (userId, token) => selections.select({ platform: "wecom", userId, token }),
-      onMessage: async (message, _frameHeaders) => {
-        console.info("wecom_message_received", {
-          messageId: message.messageId, chatId: message.chatId, senderUserId: message.senderOpenId,
-        });
-        await wecomService!.handle(message);
-      },
-      onEnterChat: async (chatid, fromUserid, _frameHeaders) => {
-        await wecomService!.handleWecomEnterChat(chatid, fromUserid);
-      },
-    });
-  }
-  if (dingtalk && dingtalkService) dingtalk.start(
-    (message) => dingtalkService.handle(message),
-    (userId, token) => selections.select({ platform: "dingtalk", userId, token }),
-  );
-  if (config.pi.enabled && hasChannel) scheduler.start();
+  reconcileChannels();
 });
 
-for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.on(signal, () => {
-    scheduler.stop();
-    wecomGateway?.stop();
-    dingtalk?.stop();
-    server.close(() => void database.end().finally(() => process.exit(0)));
-  });
-}
+const shutdown = createShutdown(server, [
+  () => scheduler.stop(),
+  ...channels.map((channel) => () => {
+    selections.cancelChannel(channel);
+    connections.disable(channel);
+  }),
+], () => database.end());
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

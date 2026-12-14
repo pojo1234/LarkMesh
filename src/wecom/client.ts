@@ -110,7 +110,7 @@ export class WecomGateway {
         await handlers.onMessage(msg, frame.headers).catch((error) => {
           console.error("wecom_message_failed", { messageId: msg.messageId, error });
         });
-        setTimeout(() => this.frameByMsgid.delete(msg.messageId), 600_000);
+        setTimeout(() => this.frameByMsgid.delete(msg.messageId), 600_000).unref();
       });
     }
 
@@ -118,7 +118,7 @@ export class WecomGateway {
       const body = frame.body;
       if (!body?.chatid || !body?.from?.userid) return;
       this.frameByMsgid.set(body.msgid, frame.headers);
-      setTimeout(() => this.frameByMsgid.delete(body.msgid), 600_000);
+      setTimeout(() => this.frameByMsgid.delete(body.msgid), 600_000).unref();
       // 进会话异常只记录和释放业务 Claim，不应让企微长连接进程退出。
       await handlers.onEnterChat(body.chatid, body.from.userid, frame.headers).catch((error) => {
         console.error("wecom_enter_chat_failed", { chatId: body.chatid, userId: body.from.userid, error });

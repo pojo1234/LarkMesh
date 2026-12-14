@@ -109,3 +109,37 @@ test("钉钉引用可读取文本、图片和文件下载码", () => {
     kind: "file", key: "attachment", name: "data.csv",
   });
 });
+
+test("钉钉图片优先使用标准下载码，换链失败时才尝试图片下载码", async () => {
+  for (const primaryFails of [false, true]) {
+    const codes: string[] = [];
+    const gateway = new DingtalkGateway(config, async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/accessToken")) return Response.json({ accessToken: "token" });
+      if (url.pathname.endsWith("/messageFiles/download")) {
+        const { downloadCode } = JSON.parse(String(init?.body));
+        codes.push(downloadCode);
+        if (downloadCode === "standard" && primaryFails) {
+          return Response.json({ code: "unknownError" }, { status: 500 });
+        }
+        return Response.json({ downloadUrl: primaryFails
+          ? "http://example.com/image.png?Signature=abc%2Bdef%3D"
+          : "https://example.com/image.png" });
+      }
+      assert.equal(url.pathname, "/image.png");
+      assert.equal(url.protocol, "https:");
+      assert.equal(url.search, primaryFails ? "?Signature=abc%2Bdef%3D" : "");
+      return new Response(Uint8Array.from(Buffer.from("89504e470d0a1a0a", "hex")));
+    });
+    const message = normalizeDingtalkMessage({
+      ...base, conversationType: "1", msgtype: "richText",
+      content: { richText: [{ text: "看图" }, { downloadCode: "standard", pictureDownloadCode: "alternate" }] },
+    });
+    assert.equal(message?.text, "看图");
+    assert.equal(message?.imageKeys?.length, 1);
+    assert.ok(message?.imageKey);
+    const image = await gateway.downloadImage(message.messageId, message.imageKey);
+    assert.equal(image.mimeType, "image/png");
+    assert.deepEqual(codes, primaryFails ? ["standard", "alternate"] : ["standard"]);
+  }
+});

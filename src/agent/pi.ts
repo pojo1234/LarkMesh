@@ -66,7 +66,7 @@ export class PiAgent implements AgentRuntime {
     private readonly skillsDir: string,
     private readonly conversations: ConversationRepository,
     private readonly createTools: ToolFactory,
-    private readonly systemPrompt: string,
+    private readonly systemPrompt: string | ((channel?: AgentTurnRequest["channelPlatform"]) => string),
     private readonly workspace?: Config["workspace"],
   ) {
     this.supportsImages = config.vision;
@@ -113,7 +113,7 @@ export class PiAgent implements AgentRuntime {
       context,
       session,
       started,
-      done: this.completeTurn(request.scopeId, session, request.prompt, markStarted, request.onProgress),
+      done: this.completeTurn(request.scopeId, session, request.prompt, markStarted, request.onProgress, request.onToolFinished),
     };
     this.activeTurns.set(request.scopeId, current);
     return current.done;
@@ -148,9 +148,9 @@ export class PiAgent implements AgentRuntime {
       resourceLoader: await resourceLoader(
         cwd,
         this.paths.piAgent,
-        [this.skillsDir, ...(this.workspace ? [this.workspace.skillsDir] : [])],
+        [this.skillsDir, ...(this.workspace?.skillsDir ? [this.workspace.skillsDir] : [])],
         settingsManager,
-        this.systemPrompt,
+        typeof this.systemPrompt === "function" ? this.systemPrompt(request.channelPlatform) : this.systemPrompt,
       ),
       sessionManager,
       settingsManager,
@@ -205,16 +205,26 @@ export class PiAgent implements AgentRuntime {
     prompt: string,
     markStarted: (session: AgentSession) => void,
     onProgress?: (text: string) => void,
+    onToolFinished?: AgentTurnRequest["onToolFinished"],
   ): Promise<AgentTurn> {
     let session: AgentSession | undefined;
     let unsubscribe: (() => void) | undefined;
     try {
       session = await sessionPromise;
       const answers: string[] = [];
+      const toolStarts = new Map<string, number>();
       unsubscribe = session.subscribe((event) => {
         // agent_start 表示首个 prompt 已进入运行态，此后到达的同 scope 消息才能安全 steer。
         if (event.type === "agent_start") markStarted(session!);
-        if (event.type === "tool_execution_start") onProgress?.(`正在调用工具：${event.toolName}`);
+        if (event.type === "tool_execution_start") {
+          toolStarts.set(event.toolCallId, Date.now());
+          onProgress?.(`正在调用工具：${event.toolName}`);
+        }
+        if (event.type === "tool_execution_end") {
+          const started = toolStarts.get(event.toolCallId);
+          toolStarts.delete(event.toolCallId);
+          onToolFinished?.(event.toolName, event.isError, started === undefined ? undefined : Date.now() - started);
+        }
         if (event.type === "message_update" && onProgress && event.message.role === "assistant") {
           const text = event.message.content
             .filter((content) => content.type === "text")
@@ -269,9 +279,9 @@ export class PiAgent implements AgentRuntime {
       resourceLoader: await resourceLoader(
         cwd,
         this.paths.piAgent,
-        [this.skillsDir, ...(this.workspace ? [this.workspace.skillsDir] : [])],
+        [this.skillsDir, ...(this.workspace?.skillsDir ? [this.workspace.skillsDir] : [])],
         settingsManager,
-        this.systemPrompt,
+        typeof this.systemPrompt === "function" ? this.systemPrompt() : this.systemPrompt,
       ),
       sessionManager: SessionManager.inMemory(cwd),
       settingsManager,

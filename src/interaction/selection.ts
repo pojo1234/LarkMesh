@@ -36,6 +36,12 @@ export class SelectionRequests {
     return [...this.pending.values()].some((entry) => entry.source.platform === platform && entry.source.scope === scope);
   }
 
+  cancelChannel(platform: MemorySource["platform"]): void {
+    for (const entry of this.pending.values()) {
+      if (entry.source.platform === platform) entry.finish({ status: "cancelled" });
+    }
+  }
+
   async request(
     source: MemorySource,
     question: string,

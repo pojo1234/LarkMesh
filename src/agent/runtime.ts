@@ -24,6 +24,7 @@ export interface AgentTurnRequest {
   allowScheduling?: boolean;
   deadlineAt?: number;
   signal?: AbortSignal;
+  onToolFinished?: (name: string, failed: boolean, durationMs?: number) => void;
   onProgress?: (text: string) => void;
 }
 

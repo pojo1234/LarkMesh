@@ -62,7 +62,7 @@ export function scheduledTools(jobs: ScheduledJobService, source: () => MemorySo
     defineTool({
       name: "scheduled_task",
       label: "管理定时任务",
-      description: "统一管理定时任务。一次性相对延迟（如 10 秒后）必须使用 schedule.kind=after；固定绝对时间使用 at；只有真正重复执行才使用 every 或 cron。也可 list、pause、resume、delete 或 run_now。",
+      description: "用户要求未来执行或周期性执行时，确认任务名称、执行内容、时间规则及交付目标后调用 create，信息不全时先追问。一次性相对延迟（如 10 秒后）必须使用 schedule.kind=after；固定绝对时间使用 at；只有真正重复执行才使用 every 或 cron。也可 list、pause、resume、delete 或 run_now。需实际调用对应操作后才能确认任务已安排或变更。",
       parameters: scheduledTaskSchema,
       execute: async (_toolCallId, params) => {
         if (params.action === "create") {

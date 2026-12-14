@@ -7,6 +7,7 @@ export function createDatabase(connectionString: string, sslMode: "require" | "d
     // 生产默认校验证书；仅为可信本地开发数据库显式关闭 TLS。
     ssl: sslMode === "disable" ? false : { rejectUnauthorized: true },
     max: 5,
+    connectionTimeoutMillis: 8_000,
   });
 }
 

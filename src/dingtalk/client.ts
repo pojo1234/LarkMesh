@@ -8,13 +8,31 @@ import type { Config } from "../config.js";
 import type { OutboundMessage } from "../feishu/cards.js";
 import type { IncomingMessage } from "../feishu/types.js";
 import type { ScheduledDeliveryTarget } from "../scheduled/types.js";
-import { dingtalkScope, normalizeDingtalkMessage, type DingtalkTarget } from "./events.js";
+import { dingtalkScope, normalizeDingtalkMessage, pictureDownloadCodes, type DingtalkTarget } from "./events.js";
 
 const API = "https://api.dingtalk.com";
 const LEGACY_API = "https://oapi.dingtalk.com";
 const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
 
 type Payload = Record<string, unknown>;
+
+/** SDK 的退避计时器可能在断开后触发，关闭时禁止再拨号。 */
+class RestartableDingtalkStream extends DWClient {
+  private stopped = false;
+
+  override async connect(): Promise<void> {
+    if (!this.stopped) await super.connect();
+  }
+
+  override async _connect(): Promise<void> {
+    if (!this.stopped) await super._connect();
+  }
+
+  override disconnect(): void {
+    this.stopped = true;
+    super.disconnect();
+  }
+}
 
 export class DingtalkGateway implements Channel {
   readonly platform = "dingtalk" as const;
@@ -34,7 +52,7 @@ export class DingtalkGateway implements Channel {
   ) {
     if (!config.clientId || !config.clientSecret) throw new Error("缺少钉钉应用凭据");
     this.robotCode = config.robotCode || config.clientId;
-    this.stream = new DWClient({ clientId: config.clientId, clientSecret: config.clientSecret });
+    this.stream = new RestartableDingtalkStream({ clientId: config.clientId, clientSecret: config.clientSecret });
     if (config.cardsEnabled) {
       this.updateReplyCard = async (messageId, text, cardId) => {
         const target = this.targets.get(messageId);
@@ -185,14 +203,30 @@ export class DingtalkGateway implements Channel {
       });
   }
 
-  async downloadAttachment(_messageId: string, key: string) {
+  private async resolveAttachment(key: string) {
     const resolved = await this.requestApi("/v1.0/robot/messageFiles/download", {
       robotCode: this.robotCode,
       downloadCode: key,
     });
     if (typeof resolved.downloadUrl !== "string") throw new Error("钉钉未返回附件下载地址");
-    const url = new URL(resolved.downloadUrl);
-    if (url.protocol !== "https:" || url.username || url.password) throw new Error("钉钉附件地址无效");
+    return resolved.downloadUrl;
+  }
+
+  async downloadAttachment(_messageId: string, key: string) {
+    return this.fetchAttachment(await this.resolveAttachment(key));
+  }
+
+  private async fetchAttachment(downloadUrl: string) {
+    let url: URL;
+    try {
+      url = new URL(downloadUrl);
+    } catch {
+      throw new Error("钉钉附件地址格式无效");
+    }
+    if (url.username || url.password) throw new Error("钉钉附件地址含有登录凭据");
+    // 旧版媒体链接可能使用 HTTP。通过 HTTPS 请求同一地址，保留签名参数。
+    if (url.protocol === "http:") url.protocol = "https:";
+    if (url.protocol !== "https:") throw new Error("钉钉附件地址协议不受支持");
     const response = await this.request(url, { signal: AbortSignal.timeout(20_000) }).catch(() => {
       throw new Error("钉钉附件下载失败");
     });
@@ -215,8 +249,13 @@ export class DingtalkGateway implements Channel {
     return { data: Buffer.concat(chunks, size), filename: lastPath?.includes(".") ? lastPath : undefined };
   }
 
-  async downloadImage(messageId: string, key: string) {
-    const { data } = await this.downloadAttachment(messageId, key);
+  async downloadImage(_messageId: string, key: string) {
+    const [primary, alternate] = pictureDownloadCodes(key);
+    const downloadUrl = await this.resolveAttachment(primary!).catch((error: unknown) => {
+      if (!alternate) throw error;
+      return this.resolveAttachment(alternate);
+    });
+    const { data } = await this.fetchAttachment(downloadUrl);
     const mimeType = data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) ? "image/png"
       : data.subarray(0, 4).toString() === "RIFF" && data.subarray(8, 12).toString() === "WEBP" ? "image/webp"
       : data.subarray(0, 3).toString() === "GIF" ? "image/gif"
@@ -310,7 +349,11 @@ export class DingtalkGateway implements Channel {
     });
     const result = await response.json().catch(() => ({})) as Payload;
     if (!response.ok || (typeof result.errcode === "number" && result.errcode !== 0)) {
-      throw new Error(`钉钉接口失败：${url.pathname}，HTTP ${response.status}，错误码 ${String(result.code ?? result.errcode ?? "unknown")}`);
+      const requestId = result.requestId ?? result.requestid ?? result.request_id ?? response.headers.get("x-acs-request-id");
+      const trace = typeof requestId === "string" && /^[a-z0-9_-]{1,128}$/i.test(requestId)
+        ? `，请求 ID ${requestId}`
+        : "";
+      throw new Error(`钉钉接口失败：${url.pathname}，HTTP ${response.status}，错误码 ${String(result.code ?? result.errcode ?? "unknown")}${trace}`);
     }
     return result;
   }

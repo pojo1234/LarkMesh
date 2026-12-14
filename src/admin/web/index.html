@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LarkMesh 管理后台</title>
+  <link rel="stylesheet" href="/admin/console.css">
+  <script src="/admin/console.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+  <div id="console" class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span>LarkMesh</div>
+      <nav aria-label="管理后台">
+        <a href="#channels"><span class="nav-icon channel-icon" aria-hidden="true"></span>渠道状态</a>
+        <a href="#services"><span class="nav-icon service-icon" aria-hidden="true"></span>服务配置</a>
+        <a href="#access"><span class="nav-icon access-icon" aria-hidden="true"></span>访问权限</a>
+        <a href="#jobs"><span class="nav-icon jobs-icon" aria-hidden="true"></span>定时任务</a>
+        <a href="#activity"><span class="nav-icon activity-icon" aria-hidden="true"></span>运行记录</a>
+      </nav>
+      <div class="sidebar-bottom"><span>本机管理后台</span></div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <header class="page-head">
+        <div><h1 id="title">渠道状态</h1><p id="description"></p></div>
+        <div class="page-actions">
+          <div class="theme-control"><label for="theme">主题</label>
+            <select id="theme"><option value="light">浅色</option><option value="dark">深色</option></select>
+          </div>
+          <button id="refresh" type="button">刷新</button>
+        </div>
+      </header>
+      <p id="feedback" class="feedback" role="status" aria-atomic="true"></p>
+      <div id="content" aria-busy="true"></div>
+    </main>
+  </div>
+  <dialog id="bot-settings" aria-labelledby="bot-title">
+    <div class="dialog-head"><h2 id="bot-title">机器人配置</h2><form method="dialog"><button>取消</button></form></div>
+    <div id="bot-content"></div>
+  </dialog>
+  <dialog id="job-detail" aria-labelledby="job-title">
+    <div class="dialog-head"><h2 id="job-title">任务详情</h2><form method="dialog"><button>关闭</button></form></div>
+    <div id="job-content"></div>
+  </dialog>
+  <dialog id="run-confirm" role="alertdialog" aria-labelledby="run-title" aria-describedby="run-description">
+    <h2 id="run-title" tabindex="-1">立即运行任务？</h2>
+    <p id="run-description"></p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel">取消</button>
+      <button class="primary" value="run">运行任务</button>
+    </form>
+  </dialog>
+</body>
+</html>

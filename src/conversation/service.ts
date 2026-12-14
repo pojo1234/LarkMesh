@@ -1,3 +1,5 @@
+import type { Config } from "../config.js";
+import type { Activity } from "../admin/store.js";
 import type { AgentRuntime, ConversationHistoryReader } from "../agent/runtime.js";
 import type { OutboundMessage } from "../feishu/cards.js";
 import type { ConversationRepository } from "./repository.js";
@@ -53,6 +55,9 @@ export class MessageService {
   private readonly memory: MemoryStore;
   private readonly scheduled: ScheduledRepository;
   private readonly events: EventClaimRepository;
+  private readonly access?: (source: Pick<MemorySource, "platform" | "chatId" | "senderOpenId">) => boolean;
+  private readonly transcription?: Config["transcription"];
+  private readonly recordActivity?: (event: Activity) => void;
 
   constructor(
     private readonly agent: AgentRuntime,
@@ -62,6 +67,9 @@ export class MessageService {
       conversations: ConversationRepository;
       scheduled: ScheduledRepository;
       events: EventClaimRepository;
+      access?: MessageService["access"];
+      recordActivity?: MessageService["recordActivity"];
+      transcription?: Config["transcription"];
     },
     private readonly agentName = "LarkMesh",
     private readonly channelBotId = "",
@@ -71,6 +79,9 @@ export class MessageService {
     this.memory = stores.memory;
     this.scheduled = stores.scheduled;
     this.events = stores.events;
+    this.access = stores.access;
+    this.recordActivity = stores.recordActivity;
+    this.transcription = stores.transcription;
   }
 
   /** 消息总入口：先过滤和去重。企微走 stream 状态，飞书走 reaction。 */
@@ -78,6 +89,11 @@ export class MessageService {
   async handle(message: IncomingMessage): Promise<void> {
     if (message.senderType !== "user" || !message.addressed) return;
     const { platform } = this.channel;
+    const started = Date.now();
+    if (this.access && !this.access({ platform, chatId: message.chatId, senderOpenId: message.senderOpenId })) {
+      this.recordMessage(message, "denied", started);
+      return;
+    }
     const claimKey = platform !== "feishu" && this.channelBotId
       ? `${platform}:${this.channelBotId}:${message.messageId}`
       : message.messageId;
@@ -86,7 +102,7 @@ export class MessageService {
 
     // 企微通道：用 stream 状态指示替代 reaction
     if (this.channel.platform === "wecom") {
-      await this.handleWecom(message, claimKey);
+      await this.handleWecom(message, claimKey, started);
       return;
     }
 
@@ -95,9 +111,11 @@ export class MessageService {
     try {
       await this.process(message);
       await this.events.complete(claimKey);
+      this.recordMessage(message, "completed", started);
       await this.finishReaction(message.messageId, reactionId, "DONE");
     } catch (error) {
       await this.events.release(claimKey, error);
+      this.recordMessage(message, "failed", started);
       await this.finishReaction(message.messageId, reactionId, "ERROR");
       try {
         await this.channel.reply(message.messageId, {
@@ -112,7 +130,7 @@ export class MessageService {
   }
 
   /** 管理企微回复流、处理超时和事件领取状态。 */
-  private async handleWecom(message: IncomingMessage, claimKey: string): Promise<void> {
+  private async handleWecom(message: IncomingMessage, claimKey: string, started: number): Promise<void> {
     if (message.messageType === "media") {
       await this.events.complete(claimKey);
       if (this.channel.indicateStream && this.channel.indicateProcessing) {
@@ -165,11 +183,14 @@ export class MessageService {
           );
         }
         await this.events.release(claimKey, new Error("Agent 超时"));
+        this.recordMessage(message, "failed", started);
         return;
       }
 
       await this.events.complete(claimKey);
+      this.recordMessage(message, "completed", started);
     } catch (error) {
+      this.recordMessage(message, "failed", started);
       if (streamId && this.channel.indicateStream) {
         const errMsg = error instanceof Error ? error.message : "处理失败";
         await this.channel.indicateStream(
@@ -185,6 +206,13 @@ export class MessageService {
       clearTimeout(timer);
       controller.abort();
     }
+  }
+
+  private recordMessage(message: IncomingMessage, status: Activity["status"], started: number) {
+    this.recordActivity?.({
+      channel: this.channel.platform, scope: message.chatId, reference: message.messageId,
+      kind: "message", operation: "conversation", status, durationMs: Date.now() - started,
+    });
   }
 
   /** 表情回复是辅助状态，权限或网络失败不能阻断正常回答。 */
@@ -275,6 +303,8 @@ export class MessageService {
       await this.channel.reply(message.messageId, { kind: "status", text: "当前会话正在等待卡片选择，请点击卡片上的选项后继续。" });
       return;
     }
+    const source = this.memorySource(message, scope);
+    if (this.access && !this.access(source)) return;
     const agentScopeId = stableId(scope);
 
     if (message.text === "/help") {
@@ -360,7 +390,7 @@ export class MessageService {
           }
           const attachment = await this.channel.downloadAttachment(message.messageId, message.attachmentKey);
           if (message.messageType === "audio") {
-            userText = await transcribeAttachment(attachment.filename ?? "voice.opus", attachment.data);
+            userText = await transcribeAttachment(attachment.filename ?? "voice.opus", attachment.data, this.transcription);
           } else {
             const filename = message.attachmentName ?? attachment.filename ?? "attachment";
             const content = await readAttachmentText(filename, attachment.data);
@@ -440,7 +470,11 @@ export class MessageService {
       channelPlatform: platform,
       sessionFile: binding.sessionFile,
       prompt,
-      source: this.memorySource(message, scope),
+      source,
+      onToolFinished: this.recordActivity ? (name, failed, durationMs) => this.recordActivity?.({
+        channel: platform, scope, reference: message.messageId, kind: "tool",
+        operation: name, status: failed ? "failed" : "completed", durationMs,
+      }) : undefined,
       history: platform === "feishu" ? this.historyReader(message, scope) : undefined,
     });
 
@@ -480,7 +514,7 @@ export class MessageService {
         const attachment = await this.channel.downloadAttachment(message.messageId, key);
         const filename = name ?? attachment.filename ?? (kind === "audio" ? "voice.opus" : "attachment");
         const content = kind === "audio"
-          ? await transcribeAttachment(filename, attachment.data)
+          ? await transcribeAttachment(filename, attachment.data, this.transcription)
           : await readAttachmentText(filename, attachment.data);
         text.push(JSON.stringify({ filename, content }));
       } catch {

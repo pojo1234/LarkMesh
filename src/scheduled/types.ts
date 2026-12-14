@@ -32,7 +32,7 @@ export interface ScheduledRun {
   jobId: string;
   scheduledAt: string;
   idempotencyKey: string;
-  status: "running" | "completed" | "failed";
+  status: "running" | "completed" | "failed" | "skipped";
   startedAt: string;
   completedAt?: string;
   result?: string;

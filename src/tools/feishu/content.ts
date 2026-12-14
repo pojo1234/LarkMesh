@@ -28,7 +28,7 @@ export function feishuContentTool(
   return defineTool<typeof schema, unknown>({
     name: "feishu_content",
     label: "飞书文档与云盘",
-    description: "机器人解析资源 URL（Wiki 必须先 resolve），读取 docx 正文/分页块，创建空文档、追加纯文本、更新指定文字块、列出云盘文件及上传下载普通文件。update_block_text 必须先 list_blocks，传真实 revisionId，修改会替换该块的全部行内文字及样式，禁止用于含图片、引用或其他行内组件的块。文件 path 仅接受 Workspace 内相对路径，下载不覆盖现有文件，上限20MB。",
+    description: "机器人解析资源 URL（先 resolve，再使用真实 token 操作），读取 docx 正文/分页块（has_more=true 时还有后续数据），创建空文档、追加纯文本、更新指定文字块、列出云盘文件及上传下载普通文件。update_block_text 必须先 list_blocks，传真实 revisionId，修改会替换该块的全部行内文字及样式，禁止用于含图片、引用或其他行内组件的块。文件 path 仅接受 Workspace 内相对路径，下载不覆盖现有文件，上限20MB。",
     parameters: schema,
     execute: async (_call, p) => {
       if (p.action === "resolve") return toolResult(await resolveFeishuResource(gateway, p.url));

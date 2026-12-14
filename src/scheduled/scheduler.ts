@@ -1,4 +1,6 @@
 import type { ChannelPlatform } from "../conversation/channel.js";
+import { AdminAccessError } from "../admin/policy.js";
+import type { Activity } from "../admin/store.js";
 import { stableId } from "../storage.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import type { MemorySource } from "../memory/store.js";
@@ -21,13 +23,16 @@ export class ScheduledTaskRunner {
     private readonly store: ScheduledRepository,
     private readonly agent: AgentRuntime,
     private readonly publishers: ReadonlyMap<ChannelPlatform, ScheduledPublisher>,
+    private readonly access?: (source: MemorySource) => boolean,
+    private readonly record?: (event: Activity) => void,
   ) {}
 
   /** 调度规则共用；执行交付时按任务渠道选择飞书或企微 Publisher。 */
   async execute(job: ScheduledJob, run: ScheduledRun): Promise<void> {
+    const started = Date.now();
     const publisher = this.publishers.get(job.delivery.channel);
-    if (!publisher) throw new Error(`定时任务渠道未配置: ${job.delivery.channel}`);
     try {
+      if (!publisher) throw new AdminAccessError();
       const source: MemorySource = {
         platform: job.delivery.channel,
         messageId: `scheduled:${run.id}`,
@@ -39,7 +44,12 @@ export class ScheduledTaskRunner {
         threadId: job.delivery.threadId,
         occurredAt: run.scheduledAt,
       };
+      if (this.access && !this.access(source)) throw new AdminAccessError();
       const turn = await this.agent.run({
+        onToolFinished: this.record ? (name, failed, durationMs) => this.record?.({
+          channel: source.platform, scope: source.scope, reference: run.id, kind: "tool",
+          operation: name, status: failed ? "failed" : "completed", durationMs,
+        }) : undefined,
         scopeId: stableId(`scheduled:${run.id}`),
         channelPlatform: job.delivery.channel,
         prompt: [
@@ -54,6 +64,7 @@ export class ScheduledTaskRunner {
       run.result = turn.text;
       await this.store.writeRun(run);
 
+      if (this.access && !this.access(source)) throw new AdminAccessError();
       const sent = await publisher.sendScheduled(job.delivery, {
         kind: "answer",
         title: job.name,
@@ -94,6 +105,7 @@ export class ScheduledTaskRunner {
       run.completedAt = new Date().toISOString();
       run.error = error instanceof Error ? error.message : "定时任务执行失败";
       await this.store.writeRun(run);
+      if (!publisher || error instanceof AdminAccessError) return;
       try {
         const sent = await publisher.sendScheduled(job.delivery, {
           kind: "error",
@@ -114,6 +126,12 @@ export class ScheduledTaskRunner {
         console.error("failed to deliver scheduled task error", { jobId: job.id, runId: run.id, deliveryError });
       }
       throw error;
+    } finally {
+      this.record?.({
+        channel: job.delivery.channel, scope: job.delivery.scope, reference: run.id,
+        kind: "scheduled", operation: "scheduled_run", status: run.status === "completed" ? "completed" : "failed",
+        durationMs: Date.now() - started,
+      });
     }
   }
 }
@@ -128,6 +146,7 @@ export class ScheduledTaskScheduler {
     private readonly jobs: ScheduledJobService,
     private readonly runner: ScheduledTaskRunner,
     private readonly intervalMs = 1_000,
+    private readonly channelActive?: (channel: ChannelPlatform) => boolean,
   ) {}
 
   start(): void {
@@ -146,7 +165,7 @@ export class ScheduledTaskScheduler {
 
   async tick(now = new Date()): Promise<void> {
     const due = (await this.store.listJobs())
-      .filter((job) => job.enabled && new Date(job.nextRunAt) <= now)
+      .filter((job) => job.enabled && new Date(job.nextRunAt) <= now && (this.channelActive?.(job.delivery.channel) ?? true))
       .sort((left, right) => left.nextRunAt.localeCompare(right.nextRunAt));
     await Promise.all(due.map((job) => this.startJob(job)));
   }
@@ -173,8 +192,13 @@ export class ScheduledTaskScheduler {
     this.running.add(runId);
     try {
       // 先推进下次执行时间，避免长任务被后续 tick 再次领取。
-      await this.jobs.advance(job, scheduledAt);
-      await this.runner.execute(job, run);
+      if (await this.jobs.advance(job, scheduledAt)) {
+        await this.runner.execute(job, run);
+      } else {
+        run.status = "skipped";
+        run.completedAt = new Date().toISOString();
+        await this.store.writeRun(run);
+      }
     } catch (error) {
       console.error("scheduled task failed", { jobId: job.id, runId, error });
     } finally {

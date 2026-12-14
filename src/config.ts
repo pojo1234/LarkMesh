@@ -12,7 +12,7 @@ export interface Config {
   skillsDir: string;
   workspace?: {
     rootDir: string;
-    skillsDir: string;
+    skillsDir?: string;
   };
   feishu: {
     enabled: boolean;
@@ -33,6 +33,7 @@ export interface Config {
     robotCode?: string;
     cardsEnabled: boolean;
   };
+  transcription: { url?: string; model: string; apiKey?: string };
   pi: {
     enabled: boolean;
     provider: string;
@@ -47,7 +48,7 @@ export interface Config {
 
 const bool = (value: string | undefined) => value?.toLowerCase() === "true";
 /** 从环境变量加载配置，并在启动阶段拒绝缺失凭据或越界参数。 */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, validateChannelCredentials = true, validateModel = true, validateWorkspace = true): Config {
   const databaseSslMode = env.DATABASE_SSL_MODE ?? "require";
   if (databaseSslMode !== "require" && databaseSslMode !== "disable") {
     throw new Error("DATABASE_SSL_MODE 必须是 require 或 disable");
@@ -78,8 +79,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const workspaceDir = env.LARKMESH_WORKSPACE_DIR?.trim();
   const workspaceSkillsDir = env.LARKMESH_WORKSPACE_SKILLS_DIR?.trim();
-  if (Boolean(workspaceDir) !== Boolean(workspaceSkillsDir)) {
-    throw new Error("LARKMESH_WORKSPACE_DIR 和 LARKMESH_WORKSPACE_SKILLS_DIR 必须同时配置");
+  if (validateWorkspace && workspaceSkillsDir && !workspaceDir) {
+    throw new Error("设置 LARKMESH_WORKSPACE_SKILLS_DIR 时必须配置 LARKMESH_WORKSPACE_DIR");
   }
 
   const config: Config = {
@@ -90,8 +91,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseSslMode,
     dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data"),
     skillsDir: resolve(env.LARKMESH_SKILLS_DIR ?? "skills"),
-    workspace: workspaceDir && workspaceSkillsDir
-      ? { rootDir: resolve(workspaceDir), skillsDir: resolve(workspaceSkillsDir) }
+    workspace: workspaceDir
+      ? { rootDir: resolve(workspaceDir), skillsDir: workspaceSkillsDir ? resolve(workspaceSkillsDir) : undefined }
       : undefined,
     feishu: {
       enabled: bool(env.FEISHU_ENABLED),
@@ -112,6 +113,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       robotCode: env.DINGTALK_ROBOT_CODE?.trim(),
       cardsEnabled: bool(env.DINGTALK_CARDS_ENABLED),
     },
+    transcription: {
+      url: env.LARKMESH_TRANSCRIPTION_URL?.trim() || undefined,
+      model: env.LARKMESH_TRANSCRIPTION_MODEL?.trim() || "whisper-1",
+      apiKey: env.LARKMESH_TRANSCRIPTION_API_KEY?.trim() || undefined,
+    },
     pi: {
       enabled: bool(env.PI_ENABLED),
       provider: env.PI_MODEL_PROVIDER ?? "aigateway",
@@ -124,16 +130,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
   };
 
-  if (config.feishu.enabled && (!config.feishu.appId || !config.feishu.appSecret)) {
+  if (validateChannelCredentials && config.feishu.enabled && (!config.feishu.appId || !config.feishu.appSecret)) {
     throw new Error("FEISHU_ENABLED=true 时必须配置 FEISHU_APP_ID/FEISHU_APP_SECRET");
   }
-  if (config.wecom.enabled && (!config.wecom.botId || !config.wecom.secret)) {
+  if (validateChannelCredentials && config.wecom.enabled && (!config.wecom.botId || !config.wecom.secret)) {
     throw new Error("WECOM_ENABLED=true 时必须配置 WECOM_BOT_ID/WECOM_SECRET");
   }
-  if (config.dingtalk.enabled && (!config.dingtalk.clientId || !config.dingtalk.clientSecret)) {
+  if (validateChannelCredentials && config.dingtalk.enabled && (!config.dingtalk.clientId || !config.dingtalk.clientSecret)) {
     throw new Error("DINGTALK_ENABLED=true 时必须配置 DINGTALK_CLIENT_ID/DINGTALK_CLIENT_SECRET");
   }
-  if (config.pi.enabled && (!config.pi.modelId || !config.pi.baseUrl || !config.pi.apiKey)) {
+  if (validateModel && config.pi.enabled && (!config.pi.modelId || !config.pi.baseUrl || !config.pi.apiKey)) {
     throw new Error("PI_ENABLED=true 时必须配置模型 ID、Base URL 和 API Key");
   }
   return config;

@@ -435,3 +435,35 @@ test("钉钉将引用附件作为当前 Pi 回合的上下文，读取失败仍�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("后台白名单拦截普通会话和直接命令，获准的消息进入 Agent", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-admin-access-"));
+  const seen = [];
+  const paths = await initDataPaths(root);
+  try {
+    const service = new MessageService({
+      supportsImages: false,
+      async analyzeImage() { throw new Error("not used"); },
+      async run(request) {
+        seen.push(request.source.senderOpenId);
+        return { sessionId: "allowed", text: "ok" };
+      },
+    }, {
+      platform: "feishu",
+      async reply() {},
+      async getChatMode() { return "group"; },
+    }, {
+      memory: new MemoryStore(paths.memory, paths.longTermMemory),
+      conversations: new ConversationStore(paths),
+      scheduled: new ScheduledStore(paths),
+      events: new FileEventClaimStore(paths.dedup),
+      access: (source) => source.senderOpenId === "allowed",
+    });
+    await service.handle({ ...message("denied", "/new"), senderOpenId: "others" });
+    await service.handle({ ...message("denied-chat", "你好"), senderOpenId: "others" });
+    await service.handle({ ...message("allowed-chat", "你好"), senderOpenId: "allowed" });
+    assert.deepEqual(seen, ["allowed"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

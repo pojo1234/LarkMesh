@@ -26,6 +26,7 @@ export interface ScheduledRepository {
   readJob(id: string): Promise<ScheduledJob | undefined>;
   listJobs(): Promise<ScheduledJob[]>;
   writeJob(job: ScheduledJob): Promise<void>;
+  updateJobSchedule?(job: ScheduledJob, previous: ScheduledJob): Promise<boolean>;
   deleteJob(id: string): Promise<void>;
   readRun(id: string): Promise<ScheduledRun | undefined>;
   listRuns(): Promise<ScheduledRun[]>;
@@ -204,6 +205,17 @@ export class PostgresScheduledStore implements ScheduledRepository {
         { creatorOpenId: job.creatorOpenId }, job.enabled, job.nextRunAt, job.createdAt, job.updatedAt,
       ],
     );
+  }
+
+  /** 只改调度状态，避免后台提交覆盖并发推进或软删除。 */
+  async updateJobSchedule(job: ScheduledJob, previous: ScheduledJob): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE larkmesh.automation_job SET enabled = $2, next_run_at = NULLIF($3, '')::timestamptz, updated_at = $4
+       WHERE id = $1 AND deleted_at IS NULL AND enabled = $5
+         AND next_run_at IS NOT DISTINCT FROM NULLIF($6, '')::timestamptz`,
+      [job.id, job.enabled, job.nextRunAt, job.updatedAt, previous.enabled, previous.nextRunAt],
+    );
+    return result.rowCount === 1;
   }
 
   async deleteJob(id: string): Promise<void> {

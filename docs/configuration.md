@@ -11,7 +11,7 @@
 | `DATABASE_SSL_MODE` | `require` | 校验证书的 TLS；`disable` 仅用于可信本地数据库，.env.example 为本地示例 |
 | `LARKMESH_DATA_DIR` | `.data` | 记忆、Session、配置和工作区根目录 |
 | `LARKMESH_SKILLS_DIR` | `skills` | 固定加载的标准 Skill 目录 |
-| `LARKMESH_WORKSPACE_DIR` | 空 | 可选业务 Workspace；必须与 Skills目录同时设置 |
+| `LARKMESH_WORKSPACE_DIR` | 空 | 可选业务 Workspace；可单独配置 |
 | `LARKMESH_WORKSPACE_SKILLS_DIR` | 空 | Workspace 内允许加载的 Skill 目录 |
 
 ## 飞书
@@ -63,7 +63,8 @@
 
 ## 数据库与启动
 
-`yarn start` 和 `yarn db:init` 读取项目根目录 .env；手动执行 Node.js 或 psql 不会自动加载它。初次使用 `yarn db:init` 初始化空 schema，升级见 [迁移说明](../db/migrations/README.md)。
+`yarn start` 和 `yarn dev` 读取项目根目录的 `.env`。
+`yarn db:init` 读取 `.env`；手动执行 Node.js 或 psql 不会自动加载它。初次使用 `yarn db:init` 初始化空 schema，升级见 [迁移说明](../db/migrations/README.md)。
 
 数据库默认启用 TLS 并校验证书。不要在 URL 中混用 `sslmode`、`sslcert`、`sslkey`、`sslrootcert` 等参数，它们可能覆盖连接池的 TLS 设置；本项目统一使用 `DATABASE_SSL_MODE` 配置。私有 CA 可通过 `NODE_EXTRA_CA_CERTS` 添加信任。
 

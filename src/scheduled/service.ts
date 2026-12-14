@@ -5,6 +5,10 @@ import type { ScheduleDefinition, ScheduledJob } from "./types.js";
 
 type CreateScheduleDefinition = ScheduleDefinition | { kind: "after"; delaySeconds: number };
 
+export class ScheduledConflictError extends Error {
+  constructor() { super("任务状态已经改变，请刷新后重试。"); }
+}
+
 /** 管理定时任务定义；信息不完整时由模型先追问，参数明确后直接创建。 */
 export class ScheduledJobService {
   constructor(private readonly store: ScheduledRepository) {}
@@ -77,10 +81,20 @@ export class ScheduledJobService {
     if (job.delivery.channel !== current.platform || job.creatorOpenId !== current.senderOpenId) {
       throw new Error("只能操作自己创建的定时任务");
     }
+    return this.applyAction(action, job);
+  }
+
+  /** 后台管理员身份由 HTTP 层验证，管理任务不冒充原创建者。 */
+  mutateAsAdmin(action: "pause" | "resume" | "run_now", job: ScheduledJob) {
+    return this.applyAction(action, job);
+  }
+
+  private async applyAction(action: "pause" | "resume" | "delete" | "run_now", job: ScheduledJob) {
     if (action === "delete") {
       await this.store.deleteJob(job.id);
       return job;
     }
+    const previous = { ...job };
     const now = new Date();
     if (action === "pause") job.enabled = false;
     if (action === "run_now") {
@@ -92,16 +106,23 @@ export class ScheduledJobService {
       job.nextRunAt = initialNextRun(job.schedule, now).toISOString();
     }
     job.updatedAt = now.toISOString();
-    await this.store.writeJob(job);
+    if (!(await this.updateSchedule(job, previous))) throw new ScheduledConflictError();
     return job;
   }
 
   /** 执行成功或已存在相同运行记录后推进下次时间，一次性任务自动停用。 */
-  async advance(job: ScheduledJob, scheduledAt: string): Promise<void> {
+  async advance(job: ScheduledJob, scheduledAt: string): Promise<boolean> {
+    const previous = { ...job };
     const next = nextRun(job.schedule, new Date(scheduledAt));
     job.enabled = next !== undefined;
     if (next) job.nextRunAt = next.toISOString();
     job.updatedAt = new Date().toISOString();
+    return this.updateSchedule(job, previous);
+  }
+
+  private async updateSchedule(job: ScheduledJob, previous: ScheduledJob): Promise<boolean> {
+    if (this.store.updateJobSchedule) return this.store.updateJobSchedule(job, previous);
     await this.store.writeJob(job);
+    return true;
   }
 }

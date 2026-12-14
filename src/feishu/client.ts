@@ -152,6 +152,13 @@ export class FeishuGateway {
     return response.bot.open_id;
   }
 
+  get connectionState() { return this.ws?.getConnectionStatus().state ?? "idle"; }
+
+  stop(): void {
+    this.ws?.close();
+    this.ws = undefined;
+  }
+
   /** 启动飞书长连接，并把原始事件异步交给业务层处理。 */
   start(handlers: FeishuHandlers): void {
     if (!this.config.enabled) return;
