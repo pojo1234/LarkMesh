@@ -21,6 +21,9 @@ export interface AgentTurnRequest {
   source: MemorySource;
   history?: ConversationHistoryReader;
   allowScheduling?: boolean;
+  deadlineAt?: number;
+  signal?: AbortSignal;
+  onProgress?: (text: string) => void;
 }
 
 export interface ExternalContextEntry {
@@ -56,6 +59,7 @@ export interface AgentRuntime {
   /** 执行一个可持久化的文本回合；同 scope 的并发追问由具体实现负责归并。 */
   run(request: AgentTurnRequest): Promise<AgentTurn>;
   /** 使用独立的临时会话识别图片，避免图片二进制进入长期会话。 */
+  analyzeImages?(images: PromptImage[], request: string): Promise<string>;
   analyzeImage(image: PromptImage, request: string): Promise<string>;
   /** 向已有逻辑会话追加外部结果，不触发新的模型回合。 */
   appendExternalContext?(entry: ExternalContextEntry): Promise<void>;

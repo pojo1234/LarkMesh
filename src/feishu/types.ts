@@ -12,6 +12,12 @@ export interface IncomingMessage {
   createTime?: string;
   messageType: string;
   imageKey?: string;
+  imageKeys?: string[];
+  attachmentKey?: string;
+  attachmentName?: string;
+  transcript?: string;
+  imageUrl?: string;
+  imageAesKey?: string;
   addressed: boolean;
   senderType: string;
   text: string;
@@ -71,6 +77,7 @@ export interface FeishuUser {
 }
 
 export interface FeishuHandlers {
+  onSelection?(userId: string, token: string): "selected" | "unavailable" | "forbidden";
   onBotAdded(raw: unknown): Promise<void>;
   onMessage(raw: unknown): Promise<void>;
 }

@@ -16,6 +16,7 @@ import type { MemoryStore, MemorySource } from "../memory/store.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
 import { stableId } from "../storage.js";
 import type { EventClaimRepository } from "./claims.js";
+import { readAttachmentText, transcribeAttachment } from "../tools/attachment.js";
 import type { Channel } from "./channel.js";
 import {
   wecomConversationScope,
@@ -63,6 +64,7 @@ export class MessageService {
     },
     private readonly agentName = "LarkMesh",
     private readonly wecomBotId = "",
+    private readonly isAwaitingSelection?: (scope: string) => boolean,
   ) {
     this.conversations = stores.conversations;
     this.memory = stores.memory;
@@ -106,11 +108,9 @@ export class MessageService {
     }
   }
 
-  /** 企微消息处理：stream 状态 + 超时保护 + 非文本拒绝。 */
-  /** 企微消息使用流状态、超时保护和独立Claim完成；首版只保证文字与多媒体拒绝。 */
+  /** 管理企微回复流、处理超时和事件领取状态。 */
   private async handleWecom(message: IncomingMessage, claimKey: string): Promise<void> {
-    // 非文本消息友好拒绝
-    if (message.messageType !== "text" && message.messageType !== "post") {
+    if (message.messageType === "media") {
       await this.events.complete(claimKey);
       if (this.channel.indicateStream && this.channel.indicateProcessing) {
         const indicator = await this.channel.indicateProcessing(message.messageId);
@@ -118,32 +118,12 @@ export class MessageService {
           await this.channel.indicateStream(
             message.messageId,
             indicator.streamId,
-            "当前仅支持文字消息，多媒体能力将在后续版本支持。",
+            "当前不支持视频消息。",
             true,
           );
         }
       }
       return;
-    }
-
-    // mixed 中包含媒体时首版只处理文字并明确拒绝媒体。
-    if (message.messageType === "post") {
-      const mediaMarker = ["[图片]", "[语音]", "[文件]", "[视频]"].find((marker) => message.text.includes(marker));
-      if (mediaMarker) {
-        await this.events.complete(claimKey);
-        if (this.channel.indicateProcessing && this.channel.indicateStream) {
-          const indicator = await this.channel.indicateProcessing(message.messageId);
-          if (indicator) {
-            await this.channel.indicateStream(
-              message.messageId,
-              indicator.streamId,
-              `当前仅支持文字消息，${mediaMarker.slice(1, -1)}能力将在后续版本支持。`,
-              true,
-            );
-          }
-        }
-        return;
-      }
     }
 
     // 无文本内容：正常完成幂等 Claim，避免空消息长期占用租约。
@@ -159,17 +139,19 @@ export class MessageService {
       streamId = indicator?.streamId;
     }
 
-    let timedOut = false;
+    const controller = new AbortController();
+    const deadlineAt = Date.now() + AGENT_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
-        this.process(message, () => !timedOut).then(() => "ok" as const),
-        new Promise<"timeout">((resolve) =>
-          setTimeout(() => resolve("timeout"), AGENT_TIMEOUT_MS),
-        ),
+        this.process(message, () => !controller.signal.aborted, streamId, deadlineAt, controller.signal).then(() => "ok" as const),
+        new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), AGENT_TIMEOUT_MS);
+        }),
       ]);
 
       if (result === "timeout") {
-        timedOut = true;
+        controller.abort();
         if (streamId && this.channel.indicateStream) {
           await this.channel.indicateStream(
             message.messageId,
@@ -196,6 +178,9 @@ export class MessageService {
         );
       }
       await this.events.release(claimKey, error);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
     }
   }
 
@@ -271,21 +256,31 @@ export class MessageService {
   }
 
   /** 处理命令、文本和普通问答。 */
-  private async process(message: IncomingMessage, shouldReply: () => boolean = () => true): Promise<void> {
+  private async process(
+    message: IncomingMessage,
+    shouldReply: () => boolean = () => true,
+    streamId?: string,
+    deadlineAt?: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
     const isWecom = this.channel.platform === "wecom";
     const scope = isWecom
       ? this.resolveWecomScope(message)
       : await this.resolveScope(message);
+    if (this.isAwaitingSelection?.(scope)) {
+      await this.channel.reply(message.messageId, { kind: "status", text: "当前会话正在等待卡片选择，请点击卡片上的选项后继续。" });
+      return;
+    }
     const agentScopeId = stableId(scope);
 
     if (message.text === "/help") {
       await this.channel.reply(message.messageId, {
         kind: "answer",
         text: isWecom
-          ? [`${this.agentName} 当前支持：`, "- 直接发送文字问题", "- 群聊中 @我 提问", "- /new 开启新会话", "- /remember 内容 写入共享记忆", "- /memories [关键词] 查询共享记忆", "- 可以用自然语言创建一次性或周期定时任务"].join("\n")
+          ? [`${this.agentName} 当前支持：`, "- 发送文字、图片、语音或文件", "- 群聊中 @我 提问", "- /new 开启新会话", "- /remember 内容 写入共享记忆", "- /memories [关键词] 查询共享记忆", "- 可以用自然语言创建一次性或周期定时任务"].join("\n")
           : [
             `${this.agentName} 当前支持：`,
-            "- 直接发送问题", "- 发送图片进行识别和问题分析",
+            "- 发送文字、图片或文件。配置转写后也可以发送语音。",
             "- 回复一条消息并 @我，我会自动读取最多 10 层引用内容",
             "- 需要回顾前文时，我可以按需读取当前飞书会话历史",
             "- /new 开启新会话",
@@ -336,10 +331,10 @@ export class MessageService {
       }
     }
 
-    if (!new Set(["text", "post", "image"]).has(message.messageType)) {
+    if (!new Set(["text", "post", "image", "file", "audio"]).has(message.messageType)) {
       await this.channel.reply(message.messageId, {
         kind: "error",
-        text: "暂时只支持文字和图片消息。发送 /help 查看用法。",
+        text: "暂时无法处理这类消息。发送 /help 查看用法。",
       });
       return;
     }
@@ -350,7 +345,32 @@ export class MessageService {
       && !message.parentId) return;
 
     let userText = message.text;
-    if (!isWecom && (message.messageType === "image" || message.imageKey)) {
+    if (message.messageType === "file" || message.messageType === "audio") {
+      if (message.messageType === "audio" && message.transcript) {
+        userText = message.transcript;
+      } else {
+        try {
+          if (!message.attachmentKey || !this.channel.downloadAttachment) {
+            throw new Error("消息缺少可下载的附件");
+          }
+          const attachment = await this.channel.downloadAttachment(message.messageId, message.attachmentKey);
+          if (message.messageType === "audio") {
+            userText = await transcribeAttachment(attachment.filename ?? "voice.opus", attachment.data);
+          } else {
+            const filename = message.attachmentName ?? attachment.filename ?? "attachment";
+            const content = await readAttachmentText(filename, attachment.data);
+            userText = `请处理以下聊天附件。\n${JSON.stringify({ filename, content })}`;
+          }
+        } catch (error) {
+          await this.channel.reply(message.messageId, {
+            kind: "error",
+            text: error instanceof Error ? error.message : "附件处理失败。",
+          });
+          return;
+        }
+      }
+    }
+    if ((isWecom && (message.messageType === "image" || (message.messageType === "post" && message.imageKey))) || (!isWecom && (message.messageType === "image" || message.imageKey))) {
       if (!message.imageKey) throw new Error("图片消息缺少 image_key");
       if (!this.agent.supportsImages) {
         await this.channel.reply(message.messageId, {
@@ -360,9 +380,14 @@ export class MessageService {
         return;
       }
       if (!this.channel.downloadImage) throw new Error("图片下载能力未配置");
-      const image = await this.channel.downloadImage(message.messageId, message.imageKey);
+      const keys = message.imageKeys?.length ? message.imageKeys : [message.imageKey];
+      if (keys.length > 6) throw new Error("单条消息最多分析 6 张图片");
       const request = userText || "请识别图片内容，并判断其中可见的问题。";
-      const observation = await this.agent.analyzeImage(image, request);
+      const images: DownloadedImage[] = [];
+      for (const key of keys) images.push(await this.channel.downloadImage(message.messageId, key));
+      const observation = images.length > 1 && this.agent.analyzeImages
+        ? await this.agent.analyzeImages(images, request)
+        : (await Promise.all(images.map((image) => this.agent.analyzeImage(image, request)))).join("\n");
       userText = `${request}\n\n<image_observation>\n${observation}\n</image_observation>`;
     }
 
@@ -385,7 +410,27 @@ export class MessageService {
     const prompt = userText.startsWith("/skill:")
       ? `${userText} \n\n${contextBlocks}`
       : `${contextBlocks}\n\n用户消息：${userText || "请结合我引用的消息回答。"}`;
+    let progress: Promise<void> | undefined;
+    let cardId: string | undefined;
+    let lastUpdate = 0;
+    const inThread = scope.startsWith("topic:");
+    const onProgress = (text: string) => {
+      if (!shouldReply() || progress || Date.now() - lastUpdate < 1200) return;
+      lastUpdate = Date.now();
+      progress = (async () => {
+        if (streamId && this.channel.indicateStream) {
+          await this.channel.indicateStream(message.messageId, streamId, text, false);
+        } else if (this.channel.updateReplyCard && text.length <= 3000) {
+          cardId = await this.channel.updateReplyCard(message.messageId, text, cardId, inThread);
+        }
+      })().catch((error) => {
+        console.warn("conversation_progress_failed", { messageId: message.messageId, error });
+      }).finally(() => { progress = undefined; });
+    };
     const turn = await this.agent.run({
+      onProgress,
+      deadlineAt,
+      signal,
       scopeId: agentScopeId,
       channelPlatform: isWecom ? "wecom" : "feishu",
       sessionFile: binding.sessionFile,
@@ -403,7 +448,17 @@ export class MessageService {
       generation: binding.generation,
       updatedAt: new Date().toISOString(),
     });
+    await progress;
     if (shouldReply()) {
+      if (cardId && this.channel.updateReplyCard) {
+        try {
+          const text = turn.text.length <= 3000 ? turn.text : "处理完成，完整结果见后续回复。";
+          await this.channel.updateReplyCard(message.messageId, text, cardId, inThread);
+          if (turn.text.length <= 3000) return;
+        } catch (error) {
+          console.warn("conversation_final_card_failed", { messageId: message.messageId, error });
+        }
+      }
       await this.channel.reply(message.messageId, { kind: "answer", text: turn.text });
     }
   }

@@ -1,3 +1,4 @@
+import type { SelectionCard } from "../interaction/selection.js";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { normalizeFeishuMessage } from "./events.js";
 import type { DownloadedImage, FeishuMessage, HistoryRequest, HistoryPage, SentMessage, FeishuHandlers } from "./types.js";
@@ -100,6 +101,19 @@ export class FeishuGateway {
   }
 
   /** 分块下载并限制总量；业务 Tool 在成功下载后才创建目标文件。 */
+  async replyAttachment(messageId: string, kind: "file" | "image", name: string, data: Buffer, inThread: boolean) {
+    const upload = await this.uploadBotFile(kind, name, data);
+    return this.requestBot("POST", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reply`, undefined, {
+      msg_type: kind,
+      content: JSON.stringify(upload),
+      reply_in_thread: inThread,
+    });
+  }
+
+  async downloadAttachment(messageId: string, key: string) {
+    return { data: await this.downloadBotFile(key, messageId) };
+  }
+
   async downloadBotFile(token: string, messageId?: string, kind: "image" | "file" = "file"): Promise<Buffer> {
     if (!this.client) throw new Error("飞书未启用");
     try {
@@ -148,6 +162,18 @@ export class FeishuGateway {
     });
     void this.ws.start({
       eventDispatcher: new Lark.EventDispatcher({}).register({
+        "card.action.trigger": async (data: unknown) => {
+          type Action = { operator?: { open_id?: string }; action?: { value?: { larkmesh_selection?: string } } };
+          const payload = data as Action & { event?: Action };
+          const action = payload.event ?? payload;
+          const token = action.action?.value?.larkmesh_selection;
+          if (!token || !action.operator?.open_id) return {};
+          const status = handlers.onSelection?.(action.operator.open_id, token);
+          return { toast: {
+            type: status === "selected" ? "success" : "warning",
+            content: status === "selected" ? "已收到选择" : status === "forbidden" ? "只有发起人可以选择" : "选择已结束",
+          } };
+        },
         "im.message.receive_v1": async (data) => {
           // shortcut: 长连接需 3 秒内确认，失败靠日志与人工重放；接任务队列后再做可靠重试。
           void handlers.onMessage(data).catch((error) => console.error("feishu message failed", error));
@@ -160,6 +186,42 @@ export class FeishuGateway {
   }
 
   /** 以 Card 2.0 回复指定消息；超长文本按飞书卡片安全长度拆分。 */
+  async publishSelection(messageId: string, selection: SelectionCard, inThread: boolean) {
+    const card = {
+      schema: "2.0",
+      config: { enable_forward: false },
+      body: { elements: [
+        { tag: "div", text: { tag: "plain_text", content: selection.question } },
+        ...selection.options.map(({ label, token }) => ({
+          tag: "button",
+          text: { tag: "plain_text", content: label },
+          behaviors: [{ type: "callback", value: { larkmesh_selection: token } }],
+        })),
+      ] },
+    };
+    return this.requestBot("POST", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reply`, undefined, {
+      msg_type: "interactive",
+      content: JSON.stringify(card),
+      reply_in_thread: inThread,
+    });
+  }
+
+  async updateReplyCard(messageId: string, text: string, cardId?: string, inThread = false): Promise<string> {
+    if (!this.client) throw new Error("飞书未启用");
+    const content = JSON.stringify(buildFeishuCard({ kind: "answer", text }, this.agentName));
+    if (cardId) {
+      const updated = await this.client.im.v1.message.patch({ path: { message_id: cardId }, data: { content } });
+      if (updated.code !== 0) throw new Error(`飞书卡片更新失败：${updated.code}`);
+      return cardId;
+    }
+    const sent = await this.client.im.v1.message.reply({
+      path: { message_id: messageId },
+      data: { msg_type: "interactive", content, reply_in_thread: inThread },
+    });
+    if (sent.code !== 0 || !sent.data?.message_id) throw new Error(`飞书卡片创建失败：${sent.code}`);
+    return sent.data.message_id;
+  }
+
   async reply(messageId: string, message: OutboundMessage): Promise<void> {
     if (!this.client) {
       console.info("feishu disabled; reply", { messageId, kind: message.kind });

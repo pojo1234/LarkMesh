@@ -113,7 +113,7 @@ export class PiAgent implements AgentRuntime {
       context,
       session,
       started,
-      done: this.completeTurn(request.scopeId, session, request.prompt, markStarted),
+      done: this.completeTurn(request.scopeId, session, request.prompt, markStarted, request.onProgress),
     };
     this.activeTurns.set(request.scopeId, current);
     return current.done;
@@ -204,6 +204,7 @@ export class PiAgent implements AgentRuntime {
     sessionPromise: Promise<AgentSession>,
     prompt: string,
     markStarted: (session: AgentSession) => void,
+    onProgress?: (text: string) => void,
   ): Promise<AgentTurn> {
     let session: AgentSession | undefined;
     let unsubscribe: (() => void) | undefined;
@@ -213,6 +214,14 @@ export class PiAgent implements AgentRuntime {
       unsubscribe = session.subscribe((event) => {
         // agent_start 表示首个 prompt 已进入运行态，此后到达的同 scope 消息才能安全 steer。
         if (event.type === "agent_start") markStarted(session!);
+        if (event.type === "tool_execution_start") onProgress?.(`正在调用工具：${event.toolName}`);
+        if (event.type === "message_update" && onProgress && event.message.role === "assistant") {
+          const text = event.message.content
+            .filter((content) => content.type === "text")
+            .map((content) => content.text)
+            .join("");
+          if (text.trim()) onProgress([...answers, text].join("\n\n"));
+        }
         if (event.type !== "message_end" || event.message.role !== "assistant") return;
         const text = event.message.content
           .filter((content) => content.type === "text")
@@ -237,6 +246,10 @@ export class PiAgent implements AgentRuntime {
 
   /** 在不污染文本 Session 的临时会话中执行图片识别。 */
   async analyzeImage(image: PromptImage, request: string): Promise<string> {
+    return this.analyzeImages([image], request);
+  }
+
+  async analyzeImages(images: PromptImage[], request: string): Promise<string> {
     if (!this.supportsImages) throw new Error("当前模型未启用图片能力");
     const registry = await (this.registry ??= this.createRegistry());
     const model = registry.find(this.config.provider, this.config.modelId!);
@@ -265,7 +278,7 @@ export class PiAgent implements AgentRuntime {
     });
     try {
       await session.prompt(`${IMAGE_PROMPT}\n\n用户要求：${request}`, {
-        images: [image],
+        images,
         expandPromptTemplates: false,
         source: "rpc",
       });

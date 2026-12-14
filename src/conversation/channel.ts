@@ -23,7 +23,9 @@ export interface Channel {
   getChatMode?(chatId: string): Promise<ChatMode>;
   getMessage?(messageId: string): Promise<FeishuMessage | undefined>;
   listHistory?(request: HistoryRequest): Promise<HistoryPage>;
+  downloadAttachment?(messageId: string, key: string): Promise<{ data: Buffer; filename?: string }>;
   downloadImage?(messageId: string, imageKey: string): Promise<DownloadedImage>;
+  updateReplyCard?(messageId: string, text: string, cardId?: string, inThread?: boolean): Promise<string>;
   indicateProcessing?(messageId: string): Promise<{ streamId: string } | undefined>;
   indicateStream?(messageId: string, streamId: string, text: string, finish: boolean, isError?: boolean): Promise<void>;
 }

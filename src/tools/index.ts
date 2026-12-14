@@ -11,12 +11,14 @@ export function createToolFactory(
   jobs: ScheduledJobService,
   feishuTools: ToolDefinition[],
   wecomToolFactory: ((source: () => MemorySource) => ToolDefinition[]) | undefined = undefined,
+  attachmentTool?: (source: () => MemorySource) => ToolDefinition,
 ): ToolFactory {
   return (current) => {
     // 记忆与定时任务是跨渠道能力；通道历史和飞书资源只在对应渠道回合暴露。
     const request = current();
     const isWecom = request.channelPlatform === "wecom";
     return [
+      ...(attachmentTool && request.allowScheduling !== false ? [attachmentTool(() => current().source)] : []),
       ...memoryTools(memory, () => current().source),
       ...(request.history && !isWecom ? [conversationHistoryTool((historyRequest) => {
         const history = current().history;

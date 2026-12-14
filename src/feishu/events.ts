@@ -11,12 +11,12 @@ const mentionOpenId = (value: unknown): string | undefined => {
   return optionalString(record(id).open_id);
 };
 
-const postContent = (content: UnknownRecord): { text: string; imageKey?: string } => {
-  // 富文本存在多语言和嵌套节点，这里递归提取文字，并只选择第一张图片进入视觉链路。
+const postContent = (content: UnknownRecord): { text: string; imageKey?: string; imageKeys: string[] } => {
+  // 富文本存在多语言和嵌套节点，这里递归提取文字，并按出现顺序保留图片。
   const localized = Object.values(content).find((value) => Array.isArray(record(value).content));
   const root = localized ? record(localized) : content;
   const texts: string[] = [];
-  let imageKey: string | undefined;
+  const imageKeys: string[] = [];
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
       value.forEach(visit);
@@ -27,13 +27,14 @@ const postContent = (content: UnknownRecord): { text: string; imageKey?: string 
     if (item.tag === "text") {
       const text = optionalString(item.text);
       if (text) texts.push(text);
-    } else if (item.tag === "img" && !imageKey) {
-      imageKey = optionalString(item.image_key);
+    } else if (item.tag === "img") {
+      const key = optionalString(item.image_key);
+      if (key) imageKeys.push(key);
     }
     Object.values(item).forEach(visit);
   };
   visit(root.content);
-  return { text: texts.join("\n").trim(), imageKey };
+  return { text: texts.join("\n").trim(), imageKey: imageKeys[0], imageKeys };
 };
 
 const messageContent = (messageType: string, rawContent: unknown): { text: string; imageKey?: string } => {
@@ -118,6 +119,9 @@ export function normalizeFeishuEvent(raw: unknown, botOpenId?: string): Incoming
     createTime: optionalString(message.create_time),
     messageType,
     imageKey: post?.imageKey ?? optionalString(content.image_key),
+    imageKeys: post?.imageKeys,
+    attachmentKey: optionalString(content.file_key),
+    attachmentName: optionalString(content.file_name),
     addressed: chatType === "p2p" || !botOpenId || ownMention !== undefined,
     senderType: optionalString(record(event.sender).sender_type) ?? "unknown",
     text: text.trim(),

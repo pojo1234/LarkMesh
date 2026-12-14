@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import {
   WSClient,
+  TemplateCardType,
   type WsFrame,
   type EventMessageWith,
   type EnterChatEvent,
 } from "@wecom/aibot-node-sdk";
+import type { SelectionCard } from "../interaction/selection.js";
 import type { OutboundMessage } from "../feishu/cards.js";
-import type { SentMessage } from "../feishu/types.js";
+import type { DownloadedImage, SentMessage } from "../feishu/types.js";
 import type { ScheduledDeliveryTarget } from "../scheduled/types.js";
 import type { WecomConfig } from "./types.js";
 import { normalizeWecomMessage } from "./events.js";
@@ -36,6 +38,7 @@ function formatWecomMarkdown(text: string): string {
 }
 
 export interface WecomHandlers {
+  onSelection?(userId: string, token: string): "selected" | "unavailable" | "forbidden";
   onMessage(message: IncomingMessage, frameHeaders: WsFrame["headers"]): Promise<void>;
   onEnterChat(chatid: string, fromUserid: string, frameHeaders: WsFrame["headers"]): Promise<void>;
 }
@@ -122,6 +125,22 @@ export class WecomGateway {
       });
     });
 
+    this.ws.on("event.template_card_event", (frame) => {
+      const body = frame.body;
+      const token = body?.event.event_key;
+      if (!token?.startsWith("lmsel:") || !body?.from.userid) return;
+      const selectionToken = token.slice("lmsel:".length);
+      if (body.event.task_id !== selectionToken.split(":", 1)[0]) return;
+      const status = handlers.onSelection?.(body.from.userid, selectionToken);
+      if (status !== "selected") return;
+      void this.ws.updateTemplateCard({ headers: frame.headers }, {
+        card_type: TemplateCardType.TextNotice,
+        task_id: body.event.task_id,
+        main_title: { title: "已收到选择" },
+        card_action: { type: 0 },
+      }).catch((error) => console.warn("wecom_selection_card_update_failed", error));
+    });
+
     this.ws.connect();
     this._connected = true;
     console.info("wecom_started", { botId });
@@ -158,7 +177,7 @@ export class WecomGateway {
   ): Promise<void> {
     const headers = this.frameByMsgid.get(messageId);
     if (!headers) return;
-    const truncated = finish ? truncateUtf8Bytes(text, MAX_STREAM_BYTES) : text;
+    const truncated = truncateUtf8Bytes(text, MAX_STREAM_BYTES);
     try {
       await this.ws.replyStream({ headers }, streamId, truncated, finish);
     } catch (error) {
@@ -171,6 +190,48 @@ export class WecomGateway {
   async reply(messageId: string, message: OutboundMessage): Promise<void> {
     const streamId = generateStreamId(messageId);
     await this.indicateStream(messageId, streamId, message.text, true);
+  }
+
+  /** 下载并解密企微图片，立即转换为临时视觉输入，不写入持久会话。 */
+  async downloadAttachment(_messageId: string, key: string) {
+    const { url, aesKey } = JSON.parse(key) as { url: string; aesKey?: string };
+    const { buffer, filename } = await this.ws.downloadFile(url, aesKey);
+    if (buffer.length > 10 * 1024 * 1024) throw new Error("企微附件超过 10 MB 限制");
+    return { data: buffer, filename };
+  }
+
+  async downloadImage(_messageId: string, imageKey: string): Promise<DownloadedImage> {
+    const decoded = JSON.parse(imageKey) as { url?: string; aesKey?: string };
+    if (!decoded.url) throw new Error("企微图片资源缺少 url");
+    const { buffer, filename } = await this.ws.downloadFile(decoded.url, decoded.aesKey);
+    if (buffer.length > 8_000_000) throw new Error("企微图片超过 8MB 限制");
+    return {
+      type: "image",
+      data: buffer.toString("base64"),
+      mimeType: filename?.toLowerCase().endsWith(".png") ? "image/png"
+        : filename?.toLowerCase().endsWith(".webp") ? "image/webp"
+          : "image/jpeg",
+    };
+  }
+
+  async publishSelection(chatId: string, selection: SelectionCard) {
+    return this.ws.sendMessage(chatId, {
+      msgtype: "template_card",
+      template_card: {
+        card_type: TemplateCardType.ButtonInteraction,
+        task_id: selection.id,
+        main_title: { title: "请选择一项" },
+        sub_title_text: selection.question,
+        button_list: selection.options.map(({ label, token }) => ({ text: label, key: `lmsel:${token}` })),
+      },
+    });
+  }
+
+  async replyAttachment(messageId: string, kind: "file" | "image", name: string, data: Buffer) {
+    const headers = this.frameByMsgid.get(messageId);
+    if (!headers) throw new Error("企微回复上下文不可用");
+    const upload = await this.ws.uploadMedia(data, { type: kind, filename: name });
+    return this.ws.replyMedia({ headers }, kind, upload.media_id);
   }
 
   async send(chatId: string, message: OutboundMessage): Promise<SentMessage> {

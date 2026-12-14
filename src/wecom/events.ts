@@ -17,6 +17,14 @@ export function normalizeWecomMessage(
   const chatId = chattype === "single" ? body.from.userid : (body.chatid ?? body.from.userid);
   const text = extractText(body);
   const messageType = mapMessageType(body.msgtype);
+  const image = extractImage(body);
+  const media = body as BaseMessage & { file?: { url?: string; aeskey?: string }; voice?: { content?: string } };
+  const imageKeys = body.msgtype === "mixed"
+    ? (body as MixedMessage).mixed?.msg_item.flatMap((item) =>
+        item.msgtype === "image" && item.image?.url
+          ? [JSON.stringify({ url: item.image.url, aesKey: item.image.aeskey })]
+          : [])
+    : undefined;
 
   return {
     messageId: msgid,
@@ -24,6 +32,11 @@ export function normalizeWecomMessage(
     chatType: chattype,
     senderOpenId: body.from.userid,
     messageType,
+    ...image,
+    imageKeys,
+    attachmentKey: media.file?.url ? JSON.stringify({ url: media.file.url, aesKey: media.file.aeskey }) : undefined,
+    transcript: media.voice?.content?.trim(),
+    ...(image.imageUrl ? { imageKey: JSON.stringify({ url: image.imageUrl, aesKey: image.imageAesKey }) } : {}),
     addressed: true,
     senderType: "user",
     text,
@@ -31,8 +44,7 @@ export function normalizeWecomMessage(
   };
 }
 
-/** 提取消息文本。text 直接取 content；mixed 只提文本子项。 */
-/** 首版只保留文本和媒体类型占位，不把图片、语音、文件或视频二进制进入 Agent 上下文。 */
+/** 保留消息文本及图文混排中的媒体位置。 */
 function extractText(body: BaseMessage): string {
   if (body.msgtype === "text") {
     const textMsg = body as unknown as TextMessage;
@@ -62,6 +74,25 @@ function extractText(body: BaseMessage): string {
   if (body.msgtype === "file") return "[文件]";
   if (body.msgtype === "video") return "[视频]";
   return "";
+}
+
+function extractImage(body: BaseMessage): { imageUrl?: string; imageAesKey?: string } {
+  if (body.msgtype === "image") {
+    const image = (body as unknown as { image?: { url?: string; aeskey?: string } }).image;
+    return {
+      ...(image?.url ? { imageUrl: image.url } : {}),
+      ...(image?.aeskey ? { imageAesKey: image.aeskey } : {}),
+    };
+  }
+  if (body.msgtype === "mixed") {
+    const mixed = (body as unknown as MixedMessage).mixed;
+    const image = mixed?.msg_item.find((item) => item.msgtype === "image")?.image;
+    return {
+      ...(image?.url ? { imageUrl: image.url } : {}),
+      ...(image?.aeskey ? { imageAesKey: image.aeskey } : {}),
+    };
+  }
+  return {};
 }
 
 /** 提取引用文本，仅处理单层文本引用。 */

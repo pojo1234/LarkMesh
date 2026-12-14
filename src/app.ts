@@ -16,6 +16,10 @@ import { MessageService } from "./conversation/service.js";
 import { ScheduledTaskRunner, ScheduledTaskScheduler, type ScheduledPublisher } from "./scheduled/scheduler.js";
 import { ScheduledJobService } from "./scheduled/service.js";
 import { PostgresScheduledStore } from "./scheduled/store.js";
+import { SelectionRequests } from "./interaction/selection.js";
+import { createSelectionTool } from "./tools/selection.js";
+import { createSendAttachmentTool } from "./tools/attachment.js";
+import { WorkspaceFiles } from "./tools/workspace-files.js";
 import { initDataPaths } from "./storage.js";
 import { PostgresEventClaimStore } from "./conversation/claims.js";
 import { WecomGateway } from "./wecom/client.js";
@@ -49,9 +53,32 @@ const baseTools = createToolFactory(
   config.feishu.enabled ? createFeishuTools(feishu, config.workspace?.rootDir ?? paths.workspaces) : [],
   wecomGateway
     ? (source) => createWecomToolsForGateway(wecomGateway, source)
-    : undefined
+    : undefined,
+  (source) => createSendAttachmentTool(
+    new WorkspaceFiles(config.workspace?.rootDir ?? paths.workspaces),
+    (kind, name, data) => {
+      const current = source();
+      if (current.platform === "wecom") {
+        if (!wecomGateway) throw new Error("企微未启用");
+        return wecomGateway.replyAttachment(current.messageId, kind, name, data);
+      }
+      if (!config.feishu.enabled) throw new Error("飞书未启用");
+      return feishu.replyAttachment(current.messageId, kind, name, data, current.scope.startsWith("topic:"));
+    },
+  ),
 );
-const tools: typeof baseTools = (current) => baseTools(current);
+const selections = new SelectionRequests();
+const tools: typeof baseTools = (current) => {
+  const builtIn = baseTools(current);
+  if (current().allowScheduling === false) return builtIn;
+  return [...builtIn, createSelectionTool(selections, current, (source, card) => {
+    if (source.platform === "wecom") {
+      if (!wecomGateway) throw new Error("企微未启用");
+      return wecomGateway.publishSelection(source.chatId, card);
+    }
+    return feishu.publishSelection(source.messageId, card, source.scope.startsWith("topic:"));
+  })];
+};
 const agent = config.pi.enabled
   ? new PiAgent(
     config.pi,
@@ -70,7 +97,7 @@ let feishuService: MessageService | undefined;
 if (config.feishu.enabled) {
   feishuService = new MessageService(agent, feishu, {
     memory, conversations, scheduled: scheduledStore, events,
-  }, config.agentName);
+  }, config.agentName, "", (scope) => selections.isWaiting("feishu", scope));
 }
 
 // 企微通道
@@ -78,7 +105,7 @@ let wecomService: MessageService | undefined;
 if (wecomGateway) {
   wecomService = new MessageService(agent, wecomGateway, {
     memory, conversations, scheduled: scheduledStore, events,
-  }, config.agentName, config.wecom.botId);
+  }, config.agentName, config.wecom.botId, (scope) => selections.isWaiting("wecom", scope));
 }
 
 const scheduler = new ScheduledTaskScheduler(
@@ -123,6 +150,7 @@ server.listen(config.port, config.host, () => {
   // 飞书会话启动
   if (config.feishu.enabled && feishuService) {
     feishu.start({
+      onSelection: (userId, token) => selections.select({ platform: "feishu", userId, token }),
       onBotAdded: async (raw) => feishuService!.handleBotAdded(normalizeBotAddedEvent(raw)),
       onMessage: async (raw) => feishuService!.handle(normalizeFeishuEvent(raw, botOpenId)),
     });
@@ -130,6 +158,7 @@ server.listen(config.port, config.host, () => {
   // 企微会话启动
   if (config.wecom.enabled && wecomGateway && wecomService) {
     wecomGateway.start({
+      onSelection: (userId, token) => selections.select({ platform: "wecom", userId, token }),
       onMessage: async (message, _frameHeaders) => {
         console.info("wecom_message_received", {
           messageId: message.messageId, chatId: message.chatId, senderUserId: message.senderOpenId,

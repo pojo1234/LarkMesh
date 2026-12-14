@@ -1,5 +1,3 @@
-import { open, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { FeishuGateway } from "./client.js";
 
 export const segment = (value: string) => {
@@ -30,33 +28,4 @@ export async function resolveFeishuResource(gateway: Pick<FeishuGateway, "reques
   return { type, token, title, tableId: url.searchParams.get("table") ?? undefined, viewId: url.searchParams.get("view") ?? undefined };
 }
 
-/** 文件 Tool 仅接受 Workspace 内的相对路径，并校验符号链接的真实目标。 */
-export class FeishuFiles {
-  constructor(private readonly root: string) {}
-
-  private async path(input: string, writing = false) {
-    if (!input || isAbsolute(input)) throw new Error("文件路径必须是 Workspace 内的相对路径");
-    const root = await realpath(this.root);
-    const target = resolve(root, input);
-    const actual = writing ? resolve(await realpath(dirname(target)), basename(target)) : await realpath(target);
-    const rel = relative(root, actual);
-    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error("文件路径超出 Workspace");
-    return actual;
-  }
-
-  async read(input: string, maxBytes = 20 * 1024 * 1024) {
-    const handle = await open(await this.path(input), "r");
-    try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.size === 0 || info.size > maxBytes) throw new Error(`必须是 1 到 ${maxBytes} 字节的普通文件`);
-      return await handle.readFile();
-    } finally { await handle.close(); }
-  }
-
-  async write(input: string, data: Buffer) {
-    const target = await this.path(input, true);
-    const handle = await open(target, "wx", 0o600);
-    try { await handle.writeFile(data); } finally { await handle.close(); }
-    return { path: target, bytes: data.length };
-  }
-}
+export { WorkspaceFiles as FeishuFiles } from "../tools/workspace-files.js";

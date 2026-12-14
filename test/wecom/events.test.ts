@@ -12,6 +12,28 @@ import type { BaseMessage } from "@wecom/aibot-node-sdk";
 describe("normalizeWecomMessage", () => {
   const botId = "bot123";
 
+  it("保留图文混排中所有图片的顺序", () => {
+    const message = normalizeWecomMessage({
+      msgid: "mixed-1", from: { userid: "u1" }, msgtype: "mixed",
+      mixed: { msg_item: [
+        { msgtype: "image", image: { url: "https://example.com/1.png" } },
+        { msgtype: "text", text: { content: "比较两张图" } },
+        { msgtype: "image", image: { url: "https://example.com/2.png" } },
+      ] },
+    } as unknown as BaseMessage, botId);
+    assert.deepEqual(message.imageKeys?.map((key) => JSON.parse(key).url), [
+      "https://example.com/1.png", "https://example.com/2.png",
+    ]);
+  });
+
+  it("保留企微提供的语音转写", () => {
+    const message = normalizeWecomMessage({
+      msgid: "voice-1", from: { userid: "u1" }, msgtype: "voice",
+      voice: { content: " 帮我检查报告 " },
+    } as unknown as BaseMessage, botId);
+    assert.equal(message.transcript, "帮我检查报告");
+  });
+
   it("标准化单聊文本消息", () => {
     const body = {
       msgid: "msg001", aibotid: "aibot_001",
@@ -54,7 +76,7 @@ describe("normalizeWecomMessage", () => {
       mixed: {
         msg_item: [
           { msgtype: "text", text: { content: "这段文字" } },
-          { msgtype: "image", image: { url: "https://example.com/img.png" } },
+          { msgtype: "image", image: { url: "https://example.com/img.png", aeskey: "test-aes-key" } },
           { msgtype: "text", text: { content: "和这段文字" } },
         ],
       },
@@ -63,9 +85,11 @@ describe("normalizeWecomMessage", () => {
     const msg = normalizeWecomMessage(body, botId);
     assert.match(msg.text, /这段文字/);
     assert.match(msg.text, /和这段文字/);
+    assert.equal(msg.messageType, "post");
+    assert.match(msg.imageKey ?? "", /test-aes-key/);
   });
 
-  it("纯图片消息返回占位文本", () => {
+  it("纯图片消息保留下载资源", () => {
     const body = {
       msgid: "msg004", aibotid: "aibot_001",
       chattype: "single", msgtype: "image",
@@ -74,7 +98,9 @@ describe("normalizeWecomMessage", () => {
     } as unknown as BaseMessage;
 
     const msg = normalizeWecomMessage(body, botId);
-    assert.match(msg.text, /图片/);
+    assert.equal(msg.messageType, "image");
+    assert.equal(msg.imageUrl, "https://example.com/img.png");
+    assert.match(msg.imageKey ?? "", /aesKey|url/);
   });
 
   it("语音/文件/视频消息返回占位文本", () => {
