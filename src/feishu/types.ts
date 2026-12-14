@@ -1,6 +1,13 @@
 /** 飞书群模式：普通群共享会话，话题群按话题隔离。 */
 export type ChatMode = "group" | "topic";
 
+export interface QuotedMessage {
+  messageId?: string;
+  text: string;
+  imageKeys?: string[];
+  attachment?: { key: string; name?: string; kind: "file" | "audio" };
+}
+
 export interface IncomingMessage {
   messageId: string;
   chatId: string;
@@ -8,6 +15,7 @@ export interface IncomingMessage {
   senderOpenId: string;
   rootId?: string;
   parentId?: string;
+  quote?: QuotedMessage;
   threadId?: string;
   createTime?: string;
   messageType: string;

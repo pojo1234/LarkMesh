@@ -395,3 +395,43 @@ test("creates one session for the welcome topic in a topic chat", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("钉钉将引用附件作为当前 Pi 回合的上下文，读取失败仍能回复", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-dingtalk-quote-"));
+  const prompts: string[] = [];
+  const replies: string[] = [];
+  const agent: AgentRuntime = {
+    supportsImages: false,
+    async run(request) {
+      assert.equal(request.channelPlatform, "dingtalk");
+      prompts.push(request.prompt);
+      return { sessionId: "dingtalk-session", text: "处理完成" };
+    },
+    async analyzeImage() { throw new Error("not used"); },
+  };
+  try {
+    const service = createService(await initDataPaths(root), agent, {
+      platform: "dingtalk",
+      async reply(_id, outbound) { replies.push(outbound.text); },
+      async downloadAttachment(_id, key) {
+        if (key === "expired") throw new Error("下载码已过期");
+        return { data: Buffer.from("部门,人数\n研发,5"), filename: "team.csv" };
+      },
+    });
+    await service.handle({
+      ...message("quote-file", "汇总这份文件"),
+      quote: { messageId: "from-group", text: "<alert>", attachment: { kind: "file", key: "key" } },
+    });
+    await service.handle({
+      ...message("quote-expired", ""),
+      quote: { messageId: "from-group", text: "旧消息", attachment: { kind: "file", key: "expired" } },
+    });
+    assert.match(prompts[0], /&lt;alert&gt;/);
+    assert.match(prompts[0], /team\.csv/);
+    assert.match(prompts[0], /研发,5/);
+    assert.match(prompts[1], /引用附件无法读取/);
+    assert.deepEqual(replies, ["处理完成", "处理完成"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

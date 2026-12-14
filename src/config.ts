@@ -26,6 +26,13 @@ export interface Config {
     botId?: string;
     secret?: string;
   };
+  dingtalk: {
+    enabled: boolean;
+    clientId?: string;
+    clientSecret?: string;
+    robotCode?: string;
+    cardsEnabled: boolean;
+  };
   pi: {
     enabled: boolean;
     provider: string;
@@ -98,6 +105,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       botId: env.WECOM_BOT_ID?.trim(),
       secret: env.WECOM_SECRET?.trim(),
     },
+    dingtalk: {
+      enabled: bool(env.DINGTALK_ENABLED),
+      clientId: env.DINGTALK_CLIENT_ID?.trim(),
+      clientSecret: env.DINGTALK_CLIENT_SECRET?.trim(),
+      robotCode: env.DINGTALK_ROBOT_CODE?.trim(),
+      cardsEnabled: bool(env.DINGTALK_CARDS_ENABLED),
+    },
     pi: {
       enabled: bool(env.PI_ENABLED),
       provider: env.PI_MODEL_PROVIDER ?? "aigateway",
@@ -115,6 +129,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   if (config.wecom.enabled && (!config.wecom.botId || !config.wecom.secret)) {
     throw new Error("WECOM_ENABLED=true 时必须配置 WECOM_BOT_ID/WECOM_SECRET");
+  }
+  if (config.dingtalk.enabled && (!config.dingtalk.clientId || !config.dingtalk.clientSecret)) {
+    throw new Error("DINGTALK_ENABLED=true 时必须配置 DINGTALK_CLIENT_ID/DINGTALK_CLIENT_SECRET");
   }
   if (config.pi.enabled && (!config.pi.modelId || !config.pi.baseUrl || !config.pi.apiKey)) {
     throw new Error("PI_ENABLED=true 时必须配置模型 ID、Base URL 和 API Key");

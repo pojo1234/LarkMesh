@@ -1,3 +1,4 @@
+import type { ChannelPlatform } from "../conversation/channel.js";
 import { randomUUID } from "node:crypto";
 import { open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -270,7 +271,7 @@ export class PostgresScheduledStore implements ScheduledRepository {
     const result = await this.pool.query<{
       id: string;
       job_id: string;
-      message: { channel: "feishu" | "wecom"; messageId: string; scope: string; deliveredAt: string };
+      message: { channel: ChannelPlatform; messageId: string; scope: string; deliveredAt: string };
     }>(
       `SELECT run.id, run.job_id, message
        FROM larkmesh.automation_run run

@@ -21,7 +21,7 @@
     "start": "node --env-file-if-exists=.env --import tsx src/app.ts",
     "dev": "tsx watch src/app.ts",
     "db:init": "node --env-file-if-exists=.env --import tsx scripts/init-db.ts",
-    "test": "node --import tsx --test test/*.test.ts test/wecom/*.test.ts",
+    "test": "node --import tsx --test test/*.test.ts test/wecom/*.test.ts test/dingtalk/*.test.ts",
     "check": "npm run build && npm test"
   },
   "dependencies": {
@@ -29,6 +29,7 @@
     "@larksuiteoapi/node-sdk": "1.77.0",
     "@wecom/aibot-node-sdk": "1.0.7",
     "cron-parser": "5.4.0",
+    "dingtalk-stream": "2.1.5",
     "pg": "8.16.3",
     "tsx": "4.20.6",
     "typebox": "1.4.7"

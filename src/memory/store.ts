@@ -1,3 +1,4 @@
+import type { ChannelPlatform } from "../conversation/channel.js";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -6,7 +7,7 @@ import { atomicWrite } from "../storage.js";
 export type MemoryKind = "daily" | "durable";
 
 export interface MemorySource {
-  platform: "feishu" | "wecom";
+  platform: ChannelPlatform;
   messageId: string;
   chatId: string;
   chatType: string;

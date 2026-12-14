@@ -17,6 +17,7 @@ import type { ScheduledRepository } from "../scheduled/store.js";
 import { stableId } from "../storage.js";
 import type { EventClaimRepository } from "./claims.js";
 import { readAttachmentText, transcribeAttachment } from "../tools/attachment.js";
+import { dingtalkScope } from "../dingtalk/events.js";
 import type { Channel } from "./channel.js";
 import {
   wecomConversationScope,
@@ -63,7 +64,7 @@ export class MessageService {
       events: EventClaimRepository;
     },
     private readonly agentName = "LarkMesh",
-    private readonly wecomBotId = "",
+    private readonly channelBotId = "",
     private readonly isAwaitingSelection?: (scope: string) => boolean,
   ) {
     this.conversations = stores.conversations;
@@ -76,10 +77,12 @@ export class MessageService {
   /** 消息入口统一做用户过滤、渠道幂等和飞书/企微状态分流。 */
   async handle(message: IncomingMessage): Promise<void> {
     if (message.senderType !== "user" || !message.addressed) return;
-    const claimKey = this.channel.platform === "wecom" && this.wecomBotId
-      ? `wecom:${this.wecomBotId}:${message.messageId}`
+    const { platform } = this.channel;
+    const claimKey = platform !== "feishu" && this.channelBotId
+      ? `${platform}:${this.channelBotId}:${message.messageId}`
       : message.messageId;
-    if (!(await this.events.claim(claimKey, this.channel.platform === "wecom" ? "wecom_message" : "message"))) return;
+    const eventType = platform === "feishu" ? "message" : `${platform}_message` as const;
+    if (!(await this.events.claim(claimKey, eventType))) return;
 
     // 企微通道：用 stream 状态指示替代 reaction
     if (this.channel.platform === "wecom") {
@@ -91,10 +94,10 @@ export class MessageService {
     const reactionId = await this.tryAddReaction(message.messageId, "Typing");
     try {
       await this.process(message);
-      await this.events.complete(message.messageId);
+      await this.events.complete(claimKey);
       await this.finishReaction(message.messageId, reactionId, "DONE");
     } catch (error) {
-      await this.events.release(message.messageId, error);
+      await this.events.release(claimKey, error);
       await this.finishReaction(message.messageId, reactionId, "ERROR");
       try {
         await this.channel.reply(message.messageId, {
@@ -237,7 +240,7 @@ export class MessageService {
   /** 企微进会话事件处理。 */
   /** 企微进入会话只创建私聊 binding，并以 chatId + userid 作为幂等范围。 */
   async handleWecomEnterChat(chatId: string, fromUserid: string): Promise<void> {
-    const botId = this.wecomBotId;
+    const botId = this.channelBotId;
     const scope = wecomConversationScope(botId, "single", fromUserid);
     const claimKey = wecomEnterChatClaimKey(botId, chatId, fromUserid);
     if (!(await this.events.claim(claimKey, "wecom_enter_chat"))) return;
@@ -263,10 +266,11 @@ export class MessageService {
     deadlineAt?: number,
     signal?: AbortSignal,
   ): Promise<void> {
-    const isWecom = this.channel.platform === "wecom";
-    const scope = isWecom
-      ? this.resolveWecomScope(message)
-      : await this.resolveScope(message);
+    const { platform } = this.channel;
+    const isWecom = platform === "wecom";
+    const scope = platform === "dingtalk"
+      ? dingtalkScope(this.channelBotId, { kind: message.chatType === "p2p" ? "dm" : "group", id: message.chatId })
+      : isWecom ? this.resolveWecomScope(message) : await this.resolveScope(message);
     if (this.isAwaitingSelection?.(scope)) {
       await this.channel.reply(message.messageId, { kind: "status", text: "当前会话正在等待卡片选择，请点击卡片上的选项后继续。" });
       return;
@@ -276,7 +280,7 @@ export class MessageService {
     if (message.text === "/help") {
       await this.channel.reply(message.messageId, {
         kind: "answer",
-        text: isWecom
+        text: platform !== "feishu"
           ? [`${this.agentName} 当前支持：`, "- 发送文字、图片、语音或文件", "- 群聊中 @我 提问", "- /new 开启新会话", "- /remember 内容 写入共享记忆", "- /memories [关键词] 查询共享记忆", "- 可以用自然语言创建一次性或周期定时任务"].join("\n")
           : [
             `${this.agentName} 当前支持：`,
@@ -342,7 +346,8 @@ export class MessageService {
     if (["text", "post"].includes(message.messageType)
       && !message.text
       && !message.imageKey
-      && !message.parentId) return;
+      && !message.parentId
+      && !message.quote) return;
 
     let userText = message.text;
     if (message.messageType === "file" || message.messageType === "audio") {
@@ -403,9 +408,9 @@ export class MessageService {
       : "（未检索到相关共享记忆）";
     const memoryBlock = isWecom ? "" : `<shared_memory>\n${memoryContext}\n</shared_memory>`;
 
-    const quoteBlock = isWecom
-      ? ""
-      : await this.quotedContext(message, userText, scope);
+    const quoteBlock = platform === "feishu"
+      ? await this.quotedContext(message, userText, scope)
+      : message.quote ? await this.inlineQuoteContext(message, userText) : "";
     const contextBlocks = [memoryBlock, quoteBlock].filter(Boolean).join("\n\n");
     const prompt = userText.startsWith("/skill:")
       ? `${userText} \n\n${contextBlocks}`
@@ -432,11 +437,11 @@ export class MessageService {
       deadlineAt,
       signal,
       scopeId: agentScopeId,
-      channelPlatform: isWecom ? "wecom" : "feishu",
+      channelPlatform: platform,
       sessionFile: binding.sessionFile,
       prompt,
       source: this.memorySource(message, scope),
-      history: isWecom ? undefined : this.historyReader(message, scope),
+      history: platform === "feishu" ? this.historyReader(message, scope) : undefined,
     });
 
     // 运行中的追问由首条消息对应的活动任务统一回复
@@ -453,7 +458,8 @@ export class MessageService {
       if (cardId && this.channel.updateReplyCard) {
         try {
           const text = turn.text.length <= 3000 ? turn.text : "处理完成，完整结果见后续回复。";
-          await this.channel.updateReplyCard(message.messageId, text, cardId, inThread);
+          if (this.channel.finalizeReplyCard) await this.channel.finalizeReplyCard(cardId, text);
+          else await this.channel.updateReplyCard(message.messageId, text, cardId, inThread);
           if (turn.text.length <= 3000) return;
         } catch (error) {
           console.warn("conversation_final_card_failed", { messageId: message.messageId, error });
@@ -461,6 +467,44 @@ export class MessageService {
       }
       await this.channel.reply(message.messageId, { kind: "answer", text: turn.text });
     }
+  }
+
+  /** 使用钉钉随消息提供的引用快照。 */
+  private async inlineQuoteContext(message: IncomingMessage, request: string): Promise<string> {
+    const quote = message.quote!;
+    const text = [quote.text.slice(0, 24_000)];
+    if (quote.attachment) {
+      try {
+        if (!this.channel.downloadAttachment) throw new Error("附件下载不可用");
+        const { kind, key, name } = quote.attachment;
+        const attachment = await this.channel.downloadAttachment(message.messageId, key);
+        const filename = name ?? attachment.filename ?? (kind === "audio" ? "voice.opus" : "attachment");
+        const content = kind === "audio"
+          ? await transcribeAttachment(filename, attachment.data)
+          : await readAttachmentText(filename, attachment.data);
+        text.push(JSON.stringify({ filename, content }));
+      } catch {
+        text.push("[引用附件无法读取，可能已过期或格式不受支持]");
+      }
+    }
+    if (quote.imageKeys?.length) {
+      try {
+        if (!this.agent.supportsImages || !this.channel.downloadImage) throw new Error("图片识别不可用");
+        const images: DownloadedImage[] = [];
+        for (const key of quote.imageKeys.slice(0, 4)) {
+          images.push(await this.channel.downloadImage(message.messageId, key));
+        }
+        const imageRequest = request || "描述被引用的图片。";
+        const observation = this.agent.analyzeImages
+          ? await this.agent.analyzeImages(images, imageRequest)
+          : (await Promise.all(images.map((image) => this.agent.analyzeImage(image, imageRequest)))).join("\n");
+        text.push(observation);
+        if (quote.imageKeys.length > images.length) text.push("[仅分析引用中的前 4 张图片]");
+      } catch {
+        text.push("[引用图片无法读取或分析]");
+      }
+    }
+    return `<quoted_message message_id="${promptText(quote.messageId ?? "")}">\n${promptText(text.filter(Boolean).join("\n").slice(0, 48_000))}\n</quoted_message>`;
   }
 
   /** 飞书：沿 parent_id 读取最多十层引用。 */
@@ -567,7 +611,7 @@ export class MessageService {
   /** 企微 scope。 */
   /** 企微私聊与群聊使用独立 scope；首版不引入企业或租户维度。 */
   private resolveWecomScope(message: IncomingMessage): string {
-    const botId = this.wecomBotId;
+    const botId = this.channelBotId;
     return wecomConversationScope(
       botId,
       message.chatType === "p2p" || message.chatType === "single" ? "single" : "group",

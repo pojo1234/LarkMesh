@@ -17,10 +17,11 @@ export function createToolFactory(
     // 记忆与定时任务是跨渠道能力；通道历史和飞书资源只在对应渠道回合暴露。
     const request = current();
     const isWecom = request.channelPlatform === "wecom";
+    const isFeishu = request.channelPlatform === "feishu";
     return [
       ...(attachmentTool && request.allowScheduling !== false ? [attachmentTool(() => current().source)] : []),
       ...memoryTools(memory, () => current().source),
-      ...(request.history && !isWecom ? [conversationHistoryTool((historyRequest) => {
+      ...(request.history && isFeishu ? [conversationHistoryTool((historyRequest) => {
         const history = current().history;
         if (!history) throw new Error("当前会话不支持读取历史消息");
         return history(historyRequest);
@@ -28,7 +29,7 @@ export function createToolFactory(
       ...(request.allowScheduling === false ? [] : scheduledTools(jobs, () => current().source)),
       ...(isWecom && wecomToolFactory
         ? wecomToolFactory(() => current().source)
-        : isWecom ? [] : feishuTools),
+        : isFeishu ? feishuTools : []),
     ];
   };
 }

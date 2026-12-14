@@ -1,3 +1,4 @@
+import type { ChannelPlatform } from "../conversation/channel.js";
 import type { MemorySource } from "../memory/store.js";
 
 export interface AgentTurn {
@@ -15,7 +16,7 @@ export interface PromptImage {
 
 export interface AgentTurnRequest {
   scopeId: string;
-  channelPlatform: "feishu" | "wecom";
+  channelPlatform: ChannelPlatform;
   sessionFile?: string;
   prompt: string;
   source: MemorySource;

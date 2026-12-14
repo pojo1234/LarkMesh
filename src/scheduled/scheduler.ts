@@ -1,3 +1,4 @@
+import type { ChannelPlatform } from "../conversation/channel.js";
 import { stableId } from "../storage.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import type { MemorySource } from "../memory/store.js";
@@ -19,7 +20,7 @@ export class ScheduledTaskRunner {
   constructor(
     private readonly store: ScheduledRepository,
     private readonly agent: AgentRuntime,
-    private readonly publishers: ReadonlyMap<"feishu" | "wecom", ScheduledPublisher>,
+    private readonly publishers: ReadonlyMap<ChannelPlatform, ScheduledPublisher>,
   ) {}
 
   /** 调度规则共用；执行交付时按任务渠道选择飞书或企微 Publisher。 */
@@ -31,7 +32,7 @@ export class ScheduledTaskRunner {
         platform: job.delivery.channel,
         messageId: `scheduled:${run.id}`,
         chatId: job.delivery.chatId,
-        chatType: job.delivery.scope.startsWith("dm:") ? "p2p" : "group",
+        chatType: job.delivery.scope.startsWith("dm:") || (job.delivery.channel === "dingtalk" && job.delivery.scope.split(":")[2] === "dm") ? "p2p" : "group",
         scope: job.delivery.scope,
         senderOpenId: job.creatorOpenId,
         rootId: job.delivery.rootMessageId,
@@ -45,7 +46,7 @@ export class ScheduledTaskRunner {
           `<scheduled_task job_id="${job.id}" run_id="${run.id}" scheduled_at="${run.scheduledAt}">`,
           job.instruction,
           "</scheduled_task>",
-          `这是一次已确认的定时执行。完成任务并直接给出供${job.delivery.channel === "feishu" ? "飞书" : "企业微信"}推送的最终结果，不要创建、修改或删除其他定时任务。`,
+          `这是一次已确认的定时执行。完成任务并直接给出供${{ feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" }[job.delivery.channel]}推送的最终结果，不要创建、修改或删除其他定时任务。`,
         ].join("\n"),
         source,
         allowScheduling: false,
