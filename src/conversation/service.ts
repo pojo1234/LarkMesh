@@ -1,6 +1,6 @@
 import type { Config } from "../config.js";
 import type { Activity } from "../admin/store.js";
-import type { AgentRuntime, ConversationHistoryReader } from "../agent/runtime.js";
+import type { AgentRuntime, ConversationHistoryReader, IncomingFile } from "../agent/runtime.js";
 import type { OutboundMessage } from "../feishu/cards.js";
 import type { ConversationRepository } from "./repository.js";
 import { conversationScope } from "../feishu/events.js";
@@ -18,7 +18,7 @@ import type { MemoryStore, MemorySource } from "../memory/store.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
 import { stableId } from "../storage.js";
 import type { EventClaimRepository } from "./claims.js";
-import { readAttachmentText, transcribeAttachment } from "../tools/attachment.js";
+import { transcribeAttachment } from "../tools/attachment.js";
 import { dingtalkScope } from "../dingtalk/events.js";
 import type { Channel } from "./channel.js";
 import {
@@ -28,6 +28,11 @@ import {
 } from "../wecom/events.js";
 
 const MAX_QUOTE_DEPTH = 10;
+function imageFile(image: DownloadedImage, quoted = false): IncomingFile {
+  const extension = image.mimeType.split("/")[1] || "jpg";
+  return { name: `image.${extension}`, data: Buffer.from(image.data, "base64"), quoted };
+}
+
 const AGENT_TIMEOUT_MS = 300_000;
 const promptText = (value: string): string => value
   .replaceAll("&", "&amp;")
@@ -379,6 +384,7 @@ export class MessageService {
       && !message.parentId
       && !message.quote) return;
 
+    const attachments: IncomingFile[] = [];
     let userText = message.text;
     if (message.messageType === "file" || message.messageType === "audio") {
       if (message.messageType === "audio" && message.transcript) {
@@ -393,8 +399,8 @@ export class MessageService {
             userText = await transcribeAttachment(attachment.filename ?? "voice.opus", attachment.data, this.transcription);
           } else {
             const filename = message.attachmentName ?? attachment.filename ?? "attachment";
-            const content = await readAttachmentText(filename, attachment.data);
-            userText = `请处理以下聊天附件。\n${JSON.stringify({ filename, content })}`;
+            attachments.push({ name: filename, data: attachment.data });
+            userText ||= "请处理附件。";
           }
         } catch (error) {
           await this.channel.reply(message.messageId, {
@@ -405,25 +411,15 @@ export class MessageService {
         }
       }
     }
-    if ((isWecom && (message.messageType === "image" || (message.messageType === "post" && message.imageKey))) || (!isWecom && (message.messageType === "image" || message.imageKey))) {
-      if (!message.imageKey) throw new Error("图片消息缺少 image_key");
-      if (!this.agent.supportsImages) {
-        await this.channel.reply(message.messageId, {
-          kind: "error",
-          text: "当前 Runtime 模型尚未启用图片识别能力。",
-        });
-        return;
-      }
+    if (message.messageType === "image" || message.imageKey || message.imageKeys?.length) {
       if (!this.channel.downloadImage) throw new Error("图片下载能力未配置");
       const keys = message.imageKeys?.length ? message.imageKeys : [message.imageKey];
       if (keys.length > 6) throw new Error("单条消息最多分析 6 张图片");
-      const request = userText || "请识别图片内容，并判断其中可见的问题。";
-      const images: DownloadedImage[] = [];
-      for (const key of keys) images.push(await this.channel.downloadImage(message.messageId, key));
-      const observation = images.length > 1 && this.agent.analyzeImages
-        ? await this.agent.analyzeImages(images, request)
-        : (await Promise.all(images.map((image) => this.agent.analyzeImage(image, request)))).join("\n");
-      userText = `${request}\n\n<image_observation>\n${observation}\n</image_observation>`;
+      for (const key of keys) {
+        if (!key) throw new Error("图片消息缺少 image_key");
+        attachments.push(imageFile(await this.channel.downloadImage(message.messageId, key)));
+      }
+      userText ||= "请描述图片内容。";
     }
 
     const binding = await this.conversations.ensureBinding(scope);
@@ -439,8 +435,12 @@ export class MessageService {
     const memoryBlock = isWecom ? "" : `<shared_memory>\n${memoryContext}\n</shared_memory>`;
 
     const quoteBlock = platform === "feishu"
-      ? await this.quotedContext(message, userText, scope)
-      : message.quote ? await this.inlineQuoteContext(message, userText) : "";
+      ? await this.quotedContext(message, attachments, scope)
+      : message.quote ? await this.inlineQuoteContext(message, attachments) : "";
+    if (quoteBlock === undefined) {
+      await this.channel.reply(message.messageId, { kind: "error", text: "引用附件读取失败，请确认文件可访问且格式和大小受支持后重新上传。" });
+      return;
+    }
     const contextBlocks = [memoryBlock, quoteBlock].filter(Boolean).join("\n\n");
     const prompt = userText.startsWith("/skill:")
       ? `${userText} \n\n${contextBlocks}`
@@ -467,6 +467,7 @@ export class MessageService {
       deadlineAt,
       signal,
       scopeId: agentScopeId,
+      attachments,
       channelPlatform: platform,
       sessionFile: binding.sessionFile,
       prompt,
@@ -503,8 +504,8 @@ export class MessageService {
     }
   }
 
-  /** 使用钉钉随消息提供的引用快照。 */
-  private async inlineQuoteContext(message: IncomingMessage, request: string): Promise<string> {
+  /** 使用企微或钉钉随消息提供的引用快照。 */
+  private async inlineQuoteContext(message: IncomingMessage, attachments: IncomingFile[]): Promise<string> {
     const quote = message.quote!;
     const text = [quote.text.slice(0, 24_000)];
     if (quote.attachment) {
@@ -513,36 +514,33 @@ export class MessageService {
         const { kind, key, name } = quote.attachment;
         const attachment = await this.channel.downloadAttachment(message.messageId, key);
         const filename = name ?? attachment.filename ?? (kind === "audio" ? "voice.opus" : "attachment");
-        const content = kind === "audio"
-          ? await transcribeAttachment(filename, attachment.data, this.transcription)
-          : await readAttachmentText(filename, attachment.data);
-        text.push(JSON.stringify({ filename, content }));
+        if (kind === "audio") {
+          text.push(await transcribeAttachment(filename, attachment.data, this.transcription));
+        } else {
+          attachments.push({ name: filename, data: attachment.data, quoted: true });
+          text.push("[引用附件]");
+        }
       } catch {
-        text.push("[引用附件无法读取，可能已过期或格式不受支持]");
+        text.push("[引用附件无法读取，可能已过期]");
       }
     }
     if (quote.imageKeys?.length) {
-      try {
-        if (!this.agent.supportsImages || !this.channel.downloadImage) throw new Error("图片识别不可用");
-        const images: DownloadedImage[] = [];
-        for (const key of quote.imageKeys.slice(0, 4)) {
-          images.push(await this.channel.downloadImage(message.messageId, key));
+      for (const key of quote.imageKeys.slice(0, 4)) {
+        try {
+          if (!this.channel.downloadImage) throw new Error("图片下载不可用");
+          attachments.push(imageFile(await this.channel.downloadImage(message.messageId, key), true));
+          text.push("[引用图片]");
+        } catch {
+          text.push("[引用图片下载失败]");
         }
-        const imageRequest = request || "描述被引用的图片。";
-        const observation = this.agent.analyzeImages
-          ? await this.agent.analyzeImages(images, imageRequest)
-          : (await Promise.all(images.map((image) => this.agent.analyzeImage(image, imageRequest)))).join("\n");
-        text.push(observation);
-        if (quote.imageKeys.length > images.length) text.push("[仅分析引用中的前 4 张图片]");
-      } catch {
-        text.push("[引用图片无法读取或分析]");
       }
+      if (quote.imageKeys.length > 4) text.push("[仅提供前 4 张引用图片]");
     }
     return `<quoted_message message_id="${promptText(quote.messageId ?? "")}">\n${promptText(text.filter(Boolean).join("\n").slice(0, 48_000))}\n</quoted_message>`;
   }
 
   /** 飞书：沿 parent_id 读取最多十层引用。 */
-  private async quotedContext(message: IncomingMessage, request: string, scope: string): Promise<string> {
+  private async quotedContext(message: IncomingMessage, attachments: IncomingFile[], scope: string): Promise<string | undefined> {
     if (!message.parentId) return "";
     if (!this.channel.getMessage) return "<quoted_messages unavailable=\"true\" />";
 
@@ -571,24 +569,29 @@ export class MessageService {
       }
       if (!item || item.deleted || (item.chatId && item.chatId !== message.chatId)) break;
 
-      let imageObservation = "";
-      if (item.imageKey) {
-        if (!this.agent.supportsImages) {
-          imageObservation = "[当前模型未启用图片识别]";
-        } else if (this.channel.downloadImage) {
-          try {
-            const image = await this.channel.downloadImage(item.messageId, item.imageKey);
-            imageObservation = await this.agent.analyzeImage(
-              image,
-              request || "请识别被引用图片的内容和可见问题。",
-            );
-          } catch (error) {
-            console.warn("failed to analyze quoted image", { messageId: item.messageId, error });
-            imageObservation = "[引用图片读取或识别失败]";
-          }
+      let imageLabel = "";
+      if (item.imageKey && this.channel.downloadImage) {
+        try {
+          attachments.push(imageFile(await this.channel.downloadImage(item.messageId, item.imageKey), true));
+          imageLabel = "[引用图片]";
+        } catch {
+          imageLabel = "[引用图片下载失败]";
         }
       }
-      const body = [item.text, imageObservation].filter(Boolean).join("\n");
+      // 只下载直接引用的文件，避免沿引用链批量拉取历史附件。
+      let attachmentText = "";
+      if (depth === 0 && item.messageType === "file") {
+        if (!item.attachmentKey || !this.channel.downloadAttachment) return undefined;
+        try {
+          const attachment = await this.channel.downloadAttachment(item.messageId, item.attachmentKey);
+          attachments.push({ name: item.attachmentName ?? attachment.filename ?? "attachment", data: attachment.data, quoted: true });
+          attachmentText = "[引用附件]";
+        } catch {
+          console.warn("failed to read quoted attachment", { messageId: item.messageId });
+          return undefined;
+        }
+      }
+      const body = [item.text, imageLabel, attachmentText].filter(Boolean).join("\n");
       quoted.push([
         `<quoted_message message_id="${promptText(item.messageId)}" sender="${promptText(item.senderName ?? item.senderId ?? "unknown")}" type="${promptText(item.messageType)}"${item.createTime ? ` create_time="${promptText(item.createTime)}"` : ""}>`,
         promptText(body || "[空消息]"),

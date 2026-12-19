@@ -48,6 +48,8 @@ export interface FeishuMessage {
   threadId?: string;
   createTime?: string;
   messageType: string;
+  attachmentKey?: string;
+  attachmentName?: string;
   imageKey?: string;
   deleted: boolean;
   text: string;

@@ -127,15 +127,19 @@ export class WecomGateway {
 
     this.ws.on("event.template_card_event", (frame) => {
       const body = frame.body;
-      const token = body?.event.event_key;
+      if (!body) return;
+      const event = body.event as typeof body.event & { template_card_event?: typeof body.event };
+      const detail = event?.template_card_event ?? event;
+      const token = detail?.event_key;
+      if (!token) console.warn("企微单选事件缺少按钮标识", Object.keys(event ?? {}));
       if (!token?.startsWith("lmsel:") || !body?.from.userid) return;
       const selectionToken = token.slice("lmsel:".length);
-      if (body.event.task_id !== selectionToken.split(":", 1)[0]) return;
+      if (detail.task_id && detail.task_id !== selectionToken.split(":", 1)[0]) return;
       const status = handlers.onSelection?.(body.from.userid, selectionToken);
       if (status !== "selected") return;
       void this.ws.updateTemplateCard({ headers: frame.headers }, {
         card_type: TemplateCardType.TextNotice,
-        task_id: body.event.task_id,
+        task_id: selectionToken.split(":", 1)[0],
         main_title: { title: "已收到选择" },
         card_action: { type: 0 },
       }).catch((error) => console.warn("wecom_selection_card_update_failed", error));

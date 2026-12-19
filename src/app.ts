@@ -5,9 +5,7 @@ import { AdminStore } from "./admin/store.js";
 import { accessFor, channels } from "./admin/policy.js";
 import type { MemorySource } from "./memory/store.js";
 import { DingtalkGateway } from "./dingtalk/client.js";
-import { createDingtalkDirectoryTool } from "./tools/dingtalk/directory.js";
-import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "./tools/dingtalk/tables.js";
-import { createDingtalkImTool } from "./tools/dingtalk/im.js";
+import { createDingtalkTools } from "./tools/dingtalk/index.js";
 import type { ChannelPlatform } from "./conversation/channel.js";
 import { ChannelLifecycle } from "./conversation/channel-lifecycle.js";
 import type { ToolFactory } from "./tools/types.js";
@@ -116,10 +114,7 @@ const tools: ToolFactory = (current) => {
     }),
   )(current);
   if (dingtalk) {
-    const source = () => current().source;
-    base.push(createDingtalkDirectoryTool(dingtalk), createDingtalkSheetsTool(dingtalk, source), createDingtalkAiTableTool(dingtalk, source));
-    if (request.allowScheduling === false) return base;
-    base.push(createDingtalkImTool(dingtalk, source));
+    base.push(...createDingtalkTools(dingtalk, () => current().source, request.allowScheduling !== false));
     if (!config.dingtalk.cardsEnabled) return base;
   }
   if (request.allowScheduling === false) return base;
@@ -127,7 +122,7 @@ const tools: ToolFactory = (current) => {
     if (source.platform === "dingtalk") return currentGateway("dingtalk").publishSelection({
       id: source.chatId, kind: source.chatType === "p2p" ? "dm" : "group",
     }, card);
-    if (source.platform === "wecom") return currentGateway("wecom").publishSelection(source.messageId, card);
+    if (source.platform === "wecom") return currentGateway("wecom").publishSelection(source.chatId, card);
     return currentGateway("feishu").publishSelection(source.messageId, card, source.scope.startsWith("topic:"));
   })];
 };

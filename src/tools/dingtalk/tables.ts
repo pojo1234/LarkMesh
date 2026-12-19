@@ -1,22 +1,11 @@
 import { Type } from "typebox";
-import type { DingtalkGateway } from "../../dingtalk/client.js";
 import type { MemorySource } from "../../memory/store.js";
-import { toolResult } from "../result.js";
 import { defineTool } from "../types.js";
+import { createReader, type Gateway, id, segment } from "./reader.js";
 
-const id = Type.String({ minLength: 1, maxLength: 200, pattern: "^[A-Za-z0-9_-]+$" });
 const sheetName = Type.String({ minLength: 1, maxLength: 200 });
 const range = Type.String({ pattern: "^[A-Za-z]{1,3}[1-9][0-9]{0,6}(:[A-Za-z]{1,3}[1-9][0-9]{0,6})?$" });
 const field = Type.String({ minLength: 1, maxLength: 200 });
-type Gateway = Pick<DingtalkGateway, "requestApi" | "resolveOperatorId">;
-
-function segment(value: string) {
-  if (!value.trim() || value === "." || value === ".." || /[\/\\\u0000-\u001f]/.test(value)) {
-    throw new Error("钉钉表格路径参数无效");
-  }
-  return encodeURIComponent(value);
-}
-
 function validateRange(value: string): string {
   const address = value.toUpperCase();
   if (!/^[A-Z]{1,3}[1-9][0-9]{0,6}(:[A-Z]{1,3}[1-9][0-9]{0,6})?$/.test(address)) throw new Error("请输入 A1 格式的有限区域");
@@ -33,21 +22,8 @@ function validateRange(value: string): string {
   return address;
 }
 
-function createTableReader(gateway: Gateway, source: () => MemorySource) {
-  return async (path: string, data: Record<string, unknown> = {}, method = "GET") => {
-    const current = source();
-    if (current.platform !== "dingtalk" || !current.senderOpenId) throw new Error("缺少钉钉发起人身份");
-    const operatorId = await gateway.resolveOperatorId(current.senderOpenId);
-    const result = await gateway.requestApi(path, data, method, { operatorId });
-    if (JSON.stringify(result).length > 64_000) {
-      throw new Error("表格读取结果过大，请缩小单元格区域、记录页大小或字段范围");
-    }
-    return toolResult(result);
-  };
-}
-
 export function createDingtalkSheetsTool(gateway: Gateway, source: () => MemorySource) {
-  const read = createTableReader(gateway, source);
+  const read = createReader(gateway, source);
   return defineTool({
     name: "dingtalk_sheets",
     label: "钉钉在线表格",
@@ -65,7 +41,7 @@ export function createDingtalkSheetsTool(gateway: Gateway, source: () => MemoryS
 }
 
 export function createDingtalkAiTableTool(gateway: Gateway, source: () => MemorySource) {
-  const read = createTableReader(gateway, source);
+  const read = createReader(gateway, source);
   return defineTool({
     name: "dingtalk_ai_table",
     label: "钉钉 AI 表格",

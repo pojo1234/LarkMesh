@@ -15,7 +15,10 @@ export function normalizeWecomMessage(
   if (!msgid) throw new Error("企微消息缺少 msgid");
   const chattype = body.chattype ?? "single";
   const chatId = chattype === "single" ? body.from.userid : (body.chatid ?? body.from.userid);
-  const text = extractText(body);
+  const rawText = extractText(body);
+  const text = chattype === "group" ? rawText.replace(/^@\S+\s+(?=\/)/, "") : rawText;
+  const quote = body.quote;
+  const images = quote?.image ? [quote.image] : quote?.mixed?.msg_item.map(item => item.image) ?? [];
   const messageType = mapMessageType(body.msgtype);
   const image = extractImage(body);
   const media = body as BaseMessage & { file?: { url?: string; aeskey?: string }; voice?: { content?: string } };
@@ -37,6 +40,13 @@ export function normalizeWecomMessage(
     attachmentKey: media.file?.url ? JSON.stringify({ url: media.file.url, aesKey: media.file.aeskey }) : undefined,
     transcript: media.voice?.content?.trim(),
     ...(image.imageUrl ? { imageKey: JSON.stringify({ url: image.imageUrl, aesKey: image.imageAesKey }) } : {}),
+    quote: quote ? {
+      text: extractQuote(quote) ?? quote.voice?.content ?? "",
+      imageKeys: images.flatMap(item => item?.url ? [JSON.stringify({ url: item.url, aesKey: item.aeskey })] : []),
+      attachment: quote.file?.url ? {
+        kind: "file", key: JSON.stringify({ url: quote.file.url, aesKey: quote.file.aeskey }),
+      } : undefined,
+    } : undefined,
     addressed: true,
     senderType: "user",
     text,

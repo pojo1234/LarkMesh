@@ -8,10 +8,10 @@ export interface AgentTurn {
   shouldReply?: boolean;
 }
 
-export interface PromptImage {
-  type: "image";
-  data: string;
-  mimeType: string;
+export interface IncomingFile {
+  name: string;
+  data: Buffer;
+  quoted?: boolean;
 }
 
 export interface AgentTurnRequest {
@@ -19,6 +19,7 @@ export interface AgentTurnRequest {
   channelPlatform: ChannelPlatform;
   sessionFile?: string;
   prompt: string;
+  attachments?: IncomingFile[];
   source: MemorySource;
   history?: ConversationHistoryReader;
   allowScheduling?: boolean;
@@ -57,26 +58,16 @@ export type ConversationHistoryReader = (
 ) => Promise<ConversationHistoryPage>;
 
 export interface AgentRuntime {
-  readonly supportsImages: boolean;
   /** 执行一个可持久化的文本回合；同 scope 的并发追问由具体实现负责归并。 */
   run(request: AgentTurnRequest): Promise<AgentTurn>;
-  /** 使用独立的临时会话识别图片，避免图片二进制进入长期会话。 */
-  analyzeImages?(images: PromptImage[], request: string): Promise<string>;
-  analyzeImage(image: PromptImage, request: string): Promise<string>;
   /** 向已有逻辑会话追加外部结果，不触发新的模型回合。 */
   appendExternalContext?(entry: ExternalContextEntry): Promise<void>;
 }
 
 export class DisabledAgent implements AgentRuntime {
-  readonly supportsImages = false;
-
   constructor(private readonly agentName = "LarkMesh") {}
 
   async run(): Promise<AgentTurn> {
     return { sessionId: "disabled", text: `${this.agentName} 的模型尚未配置，请在 Runtime 中配置 PI_* 环境变量并启用 PI_ENABLED。` };
-  }
-
-  async analyzeImage(): Promise<string> {
-    throw new Error("模型尚未启用图片能力");
   }
 }

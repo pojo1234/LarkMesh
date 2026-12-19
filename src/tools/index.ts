@@ -27,7 +27,7 @@ export function createToolFactory(
         return history(historyRequest);
       })] : []),
       ...(request.allowScheduling === false ? [] : scheduledTools(jobs, () => current().source)),
-      ...(isWecom && wecomToolFactory
+      ...(isWecom && request.allowScheduling !== false && wecomToolFactory
         ? wecomToolFactory(() => current().source)
         : isFeishu ? feishuTools : []),
     ];

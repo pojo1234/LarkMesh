@@ -95,7 +95,9 @@ export class DingtalkGateway implements Channel {
     if (this.config.cardsEnabled && onSelection) this.stream.registerCallbackListener(TOPIC_CARD, (frame) => {
       this.stream.socketCallBackResponse(frame.headers.messageId, { success: true });
       try {
-        const click = parseDingtalkSelection(JSON.parse(frame.data));
+        const payload = JSON.parse(frame.data);
+        const click = parseDingtalkSelection(payload);
+        if (!click) console.warn("钉钉单选回调缺少有效选项", Object.keys(payload));
         if (click && onSelection(click.userId, click.token) === "selected") {
           void this.updateCard(click.cardId, "已收到选择", "CONFIRMED").catch(() => {
             console.warn("钉钉单选卡片未能更新");

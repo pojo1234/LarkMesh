@@ -108,13 +108,9 @@ test("runs a due task once, pushes its result, and attaches it to the conversati
     const appended: ExternalContextEntry[] = [];
     const requests: AgentTurnRequest[] = [];
     const agent: AgentRuntime = {
-      supportsImages: false,
       async run(request) {
         requests.push(request);
         return { sessionId: "scheduled-session", text: "巡检完成：没有发现异常。" };
-      },
-      async analyzeImage() {
-        throw new Error("unused");
       },
       async appendExternalContext(entry) {
         appended.push(entry);
@@ -211,9 +207,7 @@ test("records and announces a scheduled execution failure", async () => {
     await store.claimRun(run);
     const announcements: string[] = [];
     const agent: AgentRuntime = {
-      supportsImages: false,
       async run() { throw new Error("model unavailable"); },
-      async analyzeImage() { throw new Error("unused"); },
     };
     const job: ScheduledJob = {
       id: "job-failed",

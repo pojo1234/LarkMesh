@@ -130,7 +130,7 @@ FEISHU_APP_SECRET=<应用 Secret>
 
 ## 聊天附件和回复进度
 
-飞书和企微智能机器人可处理单条消息中的多张图片，以及 TXT、日志、CSV、TSV、Markdown、JSON 和带文本层的 PDF。分析图片需要启用视觉模型。Docker 镜像已包含 PDF 提取工具，直接运行 Node.js 时需要自行安装 Poppler 的 `pdftotext`。扫描件不包含 OCR。
+飞书、企微和钉钉将直发和引用文件下载到数据目录下的 `attachments/<会话标识>/batch-*`，交给 Pi 按路径读取，保留文件供后续追问。附件格式由 Agent 工具决定，下载大小仍受渠道限制。图片使用 Pi 内置 read，PDF 使用 read_pdf 将原件发送至支持文件输入的模型接口。在线文档链接使用渠道工具。
 
 企微使用平台提供的语音转写。飞书语音需要设置 `LARKMESH_TRANSCRIPTION_URL`，填写 OpenAI 兼容的完整语音转写地址。音频会发送到配置的服务，认证与模型配置见 `.env.example`。
 
@@ -152,10 +152,12 @@ Agent 可使用 `send_attachment` 将工作区生成的文件或图片发回当�
 
 在钉钉私聊或群里回复一条消息，可以让 Agent 利用原消息中的文字、图片和附件。仅处理钉钉随当前消息下发的引用内容。附件过期时，会告知 Agent 该附件无法读取。
 
-钉钉只读业务工具：
+钉钉业务工具
 
-| Tool | 查询内容 |
+| Tool | 能力 |
 | --- | --- |
+| `dingtalk_im` | 向当前会话发消息，定时执行时关闭 |
+| `dingtalk_content` | 以发起人身份按 docKey 和可选索引范围读取文档正文块 |
 | `dingtalk_sheets` | 通过工作簿 ID 列出工作表，按 A1 范围读取普通在线表格 |
 | `dingtalk_ai_table` | 通过 Base ID 列出数据表、字段、单条记录或分页记录 |
 | `dingtalk_directory` | 在应用的通讯录可见范围内读取子部门、部门详情、直属成员和员工基本信息 |

@@ -1,43 +1,28 @@
-import { execFile } from "node:child_process";
-import { basename, extname } from "node:path";
+import { basename, join } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { IncomingFile } from "../agent/runtime.js";
 import { Type } from "typebox";
 import { defineTool } from "./types.js";
 import { toolResult } from "./result.js";
 
-const textExtensions = new Set([".txt", ".log", ".csv", ".tsv", ".md", ".json"]);
-
-export function extractAttachmentText(filename: string, data: Buffer): string {
-  if (!textExtensions.has(extname(filename).toLowerCase())) {
-    throw new Error("聊天附件暂支持 TXT、日志、CSV、TSV、Markdown 和 JSON");
+/** 保留已下载的附件，每批独立存放，避免同名文件相互覆盖。 */
+export async function saveAttachments(root: string, files: IncomingFile[]): Promise<string[]> {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(root, "batch-"));
+  try {
+    const paths: string[] = [];
+    for (const file of files) {
+      const name = Array.from(basename(file.name.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._-]/gu, "_"))
+        .slice(-60).join("") || "attachment";
+      const path = join(dir, `${paths.length + 1}-${name}`);
+      await writeFile(path, file.data, { flag: "wx", mode: 0o600 });
+      paths.push(path);
+    }
+    return paths;
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
   }
-  if (data.length > 128 * 1024) throw new Error("文本附件不能超过 128 KB");
-  const content = new TextDecoder("utf-8", { fatal: true }).decode(data);
-  if (!content.trim() || content.includes("\0")) throw new Error("附件没有可读取的文本");
-  return content;
-}
-
-export async function readAttachmentText(filename: string, data: Buffer): Promise<string> {
-  if (extname(filename).toLowerCase() !== ".pdf") return extractAttachmentText(filename, data);
-  if (data.length > 10 * 1024 * 1024) throw new Error("PDF 不能超过 10 MB");
-  const executable = process.env.LARKMESH_PDFTOTEXT?.trim() || "pdftotext";
-  const text = await new Promise<string>((resolve, reject) => {
-    const child = execFile(executable, ["-enc", "UTF-8", "-", "-"], {
-      timeout: 15_000,
-      maxBuffer: 128 * 1024,
-    }, (error, stdout) => {
-      if (error) {
-        reject(new Error(error.code === "ENOENT"
-          ? "PDF 解析需要安装 Poppler 的 pdftotext"
-          : "PDF 提取失败、超时或文本超过 128 KB"));
-      } else {
-        resolve(stdout);
-      }
-    });
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(data);
-  });
-  if (!text.trim()) throw new Error("PDF 没有可提取的文本，暂不支持扫描件 OCR");
-  return text;
 }
 
 export async function transcribeAttachment(filename: string, data: Buffer, settings?: { url?: string; model: string; apiKey?: string }): Promise<string> {

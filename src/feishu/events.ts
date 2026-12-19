@@ -37,7 +37,7 @@ const postContent = (content: UnknownRecord): { text: string; imageKey?: string;
   return { text: texts.join("\n").trim(), imageKey: imageKeys[0], imageKeys };
 };
 
-const messageContent = (messageType: string, rawContent: unknown): { text: string; imageKey?: string } => {
+const messageContent = (messageType: string, rawContent: unknown): Pick<FeishuMessage, "text" | "imageKey" | "attachmentKey" | "attachmentName"> => {
   let content: UnknownRecord;
   try {
     content = record(JSON.parse(String(rawContent ?? "{}")));
@@ -47,7 +47,14 @@ const messageContent = (messageType: string, rawContent: unknown): { text: strin
   if (messageType === "post") return postContent(content);
   if (messageType === "text") return { text: optionalString(content.text)?.trim() ?? "" };
   if (messageType === "image") return { text: "[图片]", imageKey: optionalString(content.image_key) };
-  if (messageType === "file") return { text: `[文件：${optionalString(content.file_name) ?? "未命名"}]` };
+  if (messageType === "file") {
+    const attachmentName = optionalString(content.file_name);
+    return {
+      text: `[文件：${attachmentName ?? "未命名"}]`,
+      attachmentKey: optionalString(content.file_key),
+      attachmentName,
+    };
+  }
   if (messageType === "audio") return { text: "[语音]" };
   if (messageType === "media") return { text: "[视频]" };
   if (messageType === "sticker") return { text: "[表情]" };
@@ -74,6 +81,7 @@ export function normalizeFeishuMessage(raw: unknown): FeishuMessage {
     createTime: optionalString(item.create_time),
     messageType,
     imageKey: content.imageKey,
+    ...(messageType === "file" ? { attachmentKey: content.attachmentKey, attachmentName: content.attachmentName } : {}),
     deleted: item.deleted === true,
     text: content.text,
   };

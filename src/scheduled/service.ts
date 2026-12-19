@@ -113,7 +113,7 @@ export class ScheduledJobService {
   /** 执行成功或已存在相同运行记录后推进下次时间，一次性任务自动停用。 */
   async advance(job: ScheduledJob, scheduledAt: string): Promise<boolean> {
     const previous = { ...job };
-    const next = nextRun(job.schedule, new Date(scheduledAt));
+    const next = job.schedule.kind === "at" ? undefined : nextRun(job.schedule, new Date(scheduledAt));
     job.enabled = next !== undefined;
     if (next) job.nextRunAt = next.toISOString();
     job.updatedAt = new Date().toISOString();

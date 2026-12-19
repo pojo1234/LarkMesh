@@ -1,4 +1,5 @@
 import { defineTool, type ToolDefinition } from "./types.js";
+import { Value } from "typebox/value";
 import { Type } from "typebox";
 import type { MemorySource } from "../memory/store.js";
 import type { ScheduledJobService } from "../scheduled/service.js";
@@ -30,7 +31,7 @@ const scheduledTaskSchema = Type.Union([
     action: Type.Literal("create"),
     name: Type.String({ minLength: 1, maxLength: 80 }),
     instruction: Type.String({ minLength: 1, maxLength: 8_000 }),
-    schedule: scheduleSchema,
+    schedule: Type.Union([scheduleSchema, Type.String({ maxLength: 2048 })]),
   }, { additionalProperties: false }),
   Type.Object({ action: Type.Literal("list") }, { additionalProperties: false }),
   Type.Object({
@@ -66,16 +67,18 @@ export function scheduledTools(jobs: ScheduledJobService, source: () => MemorySo
       parameters: scheduledTaskSchema,
       execute: async (_toolCallId, params) => {
         if (params.action === "create") {
-          const job = await jobs.create(params, source());
+          const schedule = typeof params.schedule === "string" ? JSON.parse(params.schedule) : params.schedule;
+          if (!Value.Check(scheduleSchema, schedule)) throw new Error("定时计划格式无效");
+          const job = await jobs.create({ ...params, schedule }, source());
           return text(`已创建定时任务：${job.name}\n任务 ID：${job.id}\n下次执行：${job.nextRunAt}`, { jobId: job.id });
         }
         if (params.action === "list") {
           const items = await jobs.list(source());
           return text(items.length ? items.map((job) => [
-            `${job.enabled ? "启用" : "暂停"}｜${job.name}`,
+            `${job.enabled ? "启用" : "已停用"}｜${job.name}`,
             `ID: ${job.id}`,
             `计划: ${describeSchedule(job.schedule)}`,
-            `下次执行: ${job.nextRunAt}`,
+            ...(job.enabled ? [`下次执行: ${job.nextRunAt}`] : []),
           ].join("\n")).join("\n\n") : "当前会话没有定时任务。", { count: items.length });
         }
         const job = await jobs.mutate(params.action, params.jobId, source());

@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import test from "node:test";
-import { createSendAttachmentTool, readAttachmentText } from "../src/tools/attachment.js";
+import { createSendAttachmentTool, saveAttachments } from "../src/tools/attachment.js";
 
-test("reads UTF-8 conversation attachments and rejects unsupported input", async () => {
-  assert.equal(await readAttachmentText("report.CSV", Buffer.from("状态,数量\n异常,2")), "状态,数量\n异常,2");
-  await assert.rejects(readAttachmentText("report.exe", Buffer.from("abc")), /暂支持/);
-  await assert.rejects(readAttachmentText("report.log", Buffer.alloc(129 * 1024)), /128 KB/);
+test("retains arbitrary attachment bytes without collisions or traversal", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inbox-test-"));
+  try {
+    const file = { name: "../report.bin", data: Buffer.alloc(129 * 1024, 255) };
+    const [first, second] = await saveAttachments(root, [file, file]);
+    const [later] = await saveAttachments(root, [file]);
+    assert.match(first!, /batch-[^/]+\/1-report.bin$/);
+    assert.equal(new Set([first, second, later]).size, 3);
+    assert.deepEqual(await readFile(first!), file.data);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("shared attachment tool delegates delivery after reading the workspace file", async () => {

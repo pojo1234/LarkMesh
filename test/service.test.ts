@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { normalizeFeishuMessage } from "../src/feishu/events.js";
 import type { AgentRuntime } from "../src/agent/runtime.js";
 import { ConversationStore } from "../src/conversation/repository.js";
 import type { IncomingMessage } from "../src/feishu/types.js";
@@ -37,12 +38,10 @@ test("restores a scope session and /new rotates only that binding", async () => 
   const seenFiles: Array<string | undefined> = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: true,
     async run(request) {
       seenFiles.push(request.sessionFile);
       return { sessionId: `s${seenFiles.length}`, sessionFile: `/sessions/s${seenFiles.length}.jsonl`, text: "ok" };
     },
-    async analyzeImage() { return "图片里有一个报错"; },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -65,11 +64,9 @@ test("shows processing and completion reactions without changing the reply flow"
   const reactions: string[] = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run() {
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "处理完成" };
     },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -95,11 +92,9 @@ test("reaction failures do not block message replies", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-fallback-"));
   const replies: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run() {
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "仍然正常回复" };
     },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -118,9 +113,7 @@ test("replaces the processing reaction with an error reaction when handling fail
   const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-error-"));
   const reactions: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run() { throw new Error("model failed"); },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -144,9 +137,7 @@ test("replaces the processing reaction with an error reaction when handling fail
 test("ignores unaddressed group messages before creating dedup state", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-unaddressed-"));
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run() { throw new Error("not used"); },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const paths = await initDataPaths(root);
@@ -165,12 +156,10 @@ test("loads at most ten quoted messages and stops following the parent chain", a
   const fetched: string[] = [];
   let prompt = "";
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run(request) {
       prompt = request.prompt;
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
     },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -199,17 +188,61 @@ test("loads at most ten quoted messages and stops following the parent chain", a
   }
 });
 
-test("downloads and analyzes an image from the quoted message", async () => {
+test("reads a directly quoted Feishu CSV using the parent resource key", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-quoted-file-"));
+  const prompts: string[] = [];
+  const errors: string[] = [];
+  const downloads: string[][] = [];
+  try {
+    const service = createService(await initDataPaths(root), {
+      async run({ prompt, attachments }) {
+        if (!prompts.length) {
+          assert.equal(attachments[0].name, "amounts.csv");
+          assert.equal(attachments[0].quoted, true);
+          assert.match(attachments[0].data.toString(), /A,12/);
+        }
+        prompts.push(prompt);
+        return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
+      },
+    }, {
+      async getChatMode() { return "group"; },
+      async reply(_, result) { if (result.kind === "error") errors.push(result.text); },
+      async getMessage(id) {
+        return normalizeFeishuMessage({
+          message_id: id, chat_id: id === "other" ? "oc_other" : "oc_group", msg_type: "file",
+          body: { content: JSON.stringify({ file_name: "amounts.csv", file_key: "file_v3_test" }) },
+        });
+      },
+      async downloadAttachment(id, key) {
+        downloads.push([id, key]);
+        if (id === "broken") throw new Error("private failure details");
+        return { data: Buffer.from("item,amount\nA,12\nB,18\n</quoted_message>") };
+      },
+    });
+    for (const parentId of ["parent", "broken", "other"]) {
+      await service.handle({ ...message("ask-" + parentId, "计算合计"), parentId });
+    }
+    assert.deepEqual(downloads, [["parent", "file_v3_test"], ["broken", "file_v3_test"]]);
+    assert.doesNotMatch(prompts[0], /A,12/);
+    assert.doesNotMatch(prompts[0], /file_v3_test/);
+    assert.equal(prompts.length, 2);
+    assert.match(errors[0], /引用附件读取失败/);
+    assert.doesNotMatch(errors[0], /private failure details/);
+    assert.doesNotMatch(prompts[1], /amounts\.csv/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("downloads and forwards an image from the quoted message", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-quoted-image-"));
   let prompt = "";
   const downloaded: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: true,
     async run(request) {
       prompt = request.prompt;
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
     },
-    async analyzeImage() { return "引用图片显示账单管理页面"; },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -233,7 +266,7 @@ test("downloads and analyzes an image from the quoted message", async () => {
     });
     await service.handle({ ...message("quote-image-current", "看下这个图片"), parentId: "om_image_parent" });
     assert.deepEqual(downloaded, ["om_image_parent:img_parent"]);
-    assert.match(prompt, /引用图片显示账单管理页面/);
+    assert.match(prompt, /引用图片/);
     assert.doesNotMatch(prompt, /base64/);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -244,14 +277,12 @@ test("binds history reads to the current topic and returns messages chronologica
   const root = await mkdtemp(join(tmpdir(), "larkmesh-history-"));
   let historyRequest: { chatId: string; threadId?: string; beforeTime?: string; limit: number; pageToken?: string } | undefined;
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run(request) {
       const history = await request.history?.({ limit: 2, pageToken: "next" });
       assert.deepEqual(history?.messages.map((item) => item.text), ["第一条", "第二条"]);
       assert.equal(history?.pageToken, "older");
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
     },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -286,19 +317,16 @@ test("binds history reads to the current topic and returns messages chronologica
   }
 });
 
-test("analyzes image bytes outside the persistent conversation", async () => {
+test("passes image bytes separately from the prompt", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-image-"));
   const prompts: string[] = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: true,
     async run(request) {
+      assert.equal(request.attachments[0].name, "image.png");
+      assert.deepEqual(request.attachments[0].data, Buffer.from("base64", "base64"));
       prompts.push(request.prompt);
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "页面请求失败" };
-    },
-    async analyzeImage(image) {
-      assert.equal(image.mimeType, "image/png");
-      return "图片显示 500 错误";
     },
   };
   try {
@@ -314,7 +342,6 @@ test("analyzes image bytes outside the persistent conversation", async () => {
       messageType: "image",
       imageKey: "img_1",
     });
-    assert.match(prompts[0]!, /图片显示 500 错误/);
     assert.doesNotMatch(prompts[0]!, /base64/);
     assert.deepEqual(replies, ["页面请求失败"]);
   } finally {
@@ -326,12 +353,10 @@ test("keeps a skill command at the start for Pi native expansion", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-skill-"));
   let prompt = "";
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run(request) {
       prompt = request.prompt;
       return { sessionId: "s1", sessionFile: "/sessions/s1.jsonl", text: "ok" };
     },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -350,9 +375,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
   const root = await mkdtemp(join(tmpdir(), "larkmesh-group-welcome-"));
   const sent: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run() { throw new Error("not used"); },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const paths = await initDataPaths(root);
@@ -377,9 +400,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
 test("creates one session for the welcome topic in a topic chat", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-topic-welcome-"));
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run() { throw new Error("not used"); },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const paths = await initDataPaths(root);
@@ -401,13 +422,12 @@ test("钉钉将引用附件作为当前 Pi 回合的上下文，读取失败仍�
   const prompts: string[] = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
-    supportsImages: false,
     async run(request) {
       assert.equal(request.channelPlatform, "dingtalk");
+      if (!prompts.length) assert.equal(request.attachments[0].name, "team.csv");
       prompts.push(request.prompt);
       return { sessionId: "dingtalk-session", text: "处理完成" };
     },
-    async analyzeImage() { throw new Error("not used"); },
   };
   try {
     const service = createService(await initDataPaths(root), agent, {
@@ -427,8 +447,7 @@ test("钉钉将引用附件作为当前 Pi 回合的上下文，读取失败仍�
       quote: { messageId: "from-group", text: "旧消息", attachment: { kind: "file", key: "expired" } },
     });
     assert.match(prompts[0], /&lt;alert&gt;/);
-    assert.match(prompts[0], /team\.csv/);
-    assert.match(prompts[0], /研发,5/);
+    assert.doesNotMatch(prompts[0], /研发,5/);
     assert.match(prompts[1], /引用附件无法读取/);
     assert.deepEqual(replies, ["处理完成", "处理完成"]);
   } finally {
@@ -442,8 +461,6 @@ test("后台白名单拦截普通会话和直接命令，获准的消息进入 A
   const paths = await initDataPaths(root);
   try {
     const service = new MessageService({
-      supportsImages: false,
-      async analyzeImage() { throw new Error("not used"); },
       async run(request) {
         seen.push(request.source.senderOpenId);
         return { sessionId: "allowed", text: "ok" };

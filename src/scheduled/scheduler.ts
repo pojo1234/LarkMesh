@@ -56,7 +56,7 @@ export class ScheduledTaskRunner {
           `<scheduled_task job_id="${job.id}" run_id="${run.id}" scheduled_at="${run.scheduledAt}">`,
           job.instruction,
           "</scheduled_task>",
-          `这是一次已确认的定时执行。完成任务并直接给出供${{ feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" }[job.delivery.channel]}推送的最终结果，不要创建、修改或删除其他定时任务。`,
+          `这是一次已确认的定时执行。系统会自动发送你的回答，无需调用发送工具。仅输出任务要求的正文，不附执行说明。直接给出供${{ feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" }[job.delivery.channel]}推送的最终结果，不要创建、修改或删除其他定时任务。`,
         ].join("\n"),
         source,
         allowScheduling: false,
