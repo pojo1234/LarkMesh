@@ -1,36 +1,41 @@
-import type { MemorySource } from "../memory/store.js";
-import { initialNextRun, nextRun } from "./schedule.js";
+/** 处理定时任务的创建、查询与人工变更，自动推进由调度器领取任务时完成。 */
+import { randomUUID } from "node:crypto";
+import { scopeKind, type MessageSource } from "../channels/channel.js";
+import { initialNextRun } from "./schedule.js";
 import type { ScheduledRepository } from "./store.js";
 import type { ScheduleDefinition, ScheduledJob } from "./types.js";
 
 type CreateScheduleDefinition = ScheduleDefinition | { kind: "after"; delaySeconds: number };
 
+/** 提示调用方当前计划已被另一操作更新。 */
 export class ScheduledConflictError extends Error {
+  /** 提示操作者刷新已被并发修改的任务。 */
   constructor() { super("任务状态已经改变，请刷新后重试。"); }
 }
 
 /** 管理定时任务定义；信息不完整时由模型先追问，参数明确后直接创建。 */
 export class ScheduledJobService {
+  /** 让工具和后台通过同一仓库修改计划。 */
   constructor(private readonly store: ScheduledRepository) {}
 
   /** 验证当前操作者是否可读取运行结果，避免工具与存储访问规则耦合。 */
-  async result(params: { runId?: string; messageId?: string }, current: MemorySource) {
+  async result(params: { runId?: string; messageId?: string }, current: MessageSource) {
     if (!params.runId && !params.messageId) throw new Error("runId 和 messageId 至少提供一个");
-    const delivery = params.messageId ? await this.store.readDelivery(params.messageId) : undefined;
-    const run = await this.store.readRun(params.runId ?? delivery?.runId ?? "");
+    const run = params.runId
+      ? await this.store.readRun(params.runId)
+      : await this.store.readDeliveredRun(current.platform, params.messageId!);
     if (!run) throw new Error("没有找到定时任务运行记录");
     const job = await this.store.readJob(run.jobId);
-    if (!job || (job.delivery.scope !== current.scope && job.creatorOpenId !== current.senderOpenId)) {
+    if (!job || job.delivery.channel !== current.platform || (job.delivery.scope !== current.scope && job.creatorOpenId !== current.senderOpenId)) {
       throw new Error("无权读取该定时任务结果");
     }
     return run;
   }
 
   /** 基于执行时刻计算相对延迟，并绑定创建者和当前会话作为默认投递目标。 */
-  /** 创建任务时保留当前渠道和来源Scope，使定时交付只回到创建会话。 */
   async create(
     params: { name: string; instruction: string; schedule: CreateScheduleDefinition },
-    current: MemorySource,
+    current: MessageSource,
   ) {
     if (!current.senderOpenId) throw new Error("当前消息缺少创建者身份");
     const now = new Date();
@@ -39,7 +44,7 @@ export class ScheduledJobService {
       ? { kind: "at", at: new Date(now.getTime() + params.schedule.delaySeconds * 1_000).toISOString() }
       : params.schedule;
     const job: ScheduledJob = {
-      id: this.store.newId(),
+      id: randomUUID(),
       name: params.name.trim(),
       instruction: params.instruction.trim(),
       schedule,
@@ -49,7 +54,7 @@ export class ScheduledJobService {
         chatId: current.chatId,
         scope: current.scope,
         threadId: current.threadId,
-        rootMessageId: current.scope.startsWith("topic:")
+        rootMessageId: scopeKind(current.scope) === "topic"
           ? current.rootId ?? current.messageId
           : undefined,
       },
@@ -58,23 +63,20 @@ export class ScheduledJobService {
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
     };
-    await this.store.writeJob(job);
+    await this.store.insertJob(job);
     return job;
   }
 
   /** 只列出当前会话中的任务，按下次执行时间排序。 */
-  async list(current: MemorySource) {
-    const jobs = (await this.store.listJobs())
-      .filter((job) => job.delivery.channel === current.platform && job.delivery.scope === current.scope)
-      .sort((left, right) => left.nextRunAt.localeCompare(right.nextRunAt));
-    return jobs;
+  async list(current: MessageSource) {
+    return this.store.listJobsInScope(current.platform, current.scope);
   }
 
   /** 任务变更统一检查创建者身份，避免 Tool 与其他入口各自维护权限规则。 */
   async mutate(
     action: "pause" | "resume" | "delete" | "run_now",
     jobId: string,
-    current: MemorySource,
+    current: MessageSource,
   ) {
     const job = await this.store.readJob(jobId);
     if (!job) throw new Error("定时任务不存在");
@@ -89,6 +91,7 @@ export class ScheduledJobService {
     return this.applyAction(action, job);
   }
 
+  /** 统一处理后台与工具的任务变更，使用修改前的版本防止覆盖。 */
   private async applyAction(action: "pause" | "resume" | "delete" | "run_now", job: ScheduledJob) {
     if (action === "delete") {
       await this.store.deleteJob(job.id);
@@ -106,23 +109,7 @@ export class ScheduledJobService {
       job.nextRunAt = initialNextRun(job.schedule, now).toISOString();
     }
     job.updatedAt = now.toISOString();
-    if (!(await this.updateSchedule(job, previous))) throw new ScheduledConflictError();
+    if (!(await this.store.updateJobSchedule(job, previous))) throw new ScheduledConflictError();
     return job;
-  }
-
-  /** 执行成功或已存在相同运行记录后推进下次时间，一次性任务自动停用。 */
-  async advance(job: ScheduledJob, scheduledAt: string): Promise<boolean> {
-    const previous = { ...job };
-    const next = job.schedule.kind === "at" ? undefined : nextRun(job.schedule, new Date(scheduledAt));
-    job.enabled = next !== undefined;
-    if (next) job.nextRunAt = next.toISOString();
-    job.updatedAt = new Date().toISOString();
-    return this.updateSchedule(job, previous);
-  }
-
-  private async updateSchedule(job: ScheduledJob, previous: ScheduledJob): Promise<boolean> {
-    if (this.store.updateJobSchedule) return this.store.updateJobSchedule(job, previous);
-    await this.store.writeJob(job);
-    return true;
   }
 }

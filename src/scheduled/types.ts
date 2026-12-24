@@ -1,9 +1,10 @@
+/** 定义调度计划、执行状态及渠道投递回执的持久化结构。 */
 export type ScheduleDefinition =
   | { kind: "at"; at: string }
   | { kind: "every"; intervalMinutes: number; firstRunAt?: string }
   | { kind: "cron"; expression: string; timezone: string };
 
-import type { ChannelPlatform } from "../conversation/channel.js";
+import type { ChannelPlatform } from "../channels/channel.js";
 
 /** 定时任务交付按渠道和目标会话保存，调度器只负责通用计划逻辑。 */
 export interface ScheduledDeliveryTarget {
@@ -41,11 +42,10 @@ export interface ScheduledRun {
   error?: string;
 }
 
-/** 保存渠道化外部消息回执，供用户按消息或运行记录继续追问。 */
+/** 一次投递的所有分段共用运行 ID、渠道、会话和送达时间。 */
 export interface ScheduledDeliveryRecord {
   channel: ChannelPlatform;
-  messageId: string;
-  jobId: string;
+  messageIds: string[];
   runId: string;
   scope: string;
   deliveredAt: string;

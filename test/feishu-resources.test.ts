@@ -3,11 +3,12 @@ import { mkdtemp, mkdir, symlink, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { FeishuFiles, resolveFeishuResource } from "../src/feishu/resources.js";
-import type { FeishuGateway } from "../src/feishu/client.js";
-import { feishuBaseTool } from "../src/tools/feishu/base.js";
-import { feishuContentTool } from "../src/tools/feishu/content.js";
-import { feishuSheetsTool } from "../src/tools/feishu/sheets.js";
+import { WorkspaceFiles } from "../src/tools/workspace-files.js";
+import { resolveFeishuResource } from "../src/channels/feishu/resources.js";
+import type { FeishuGateway } from "../src/channels/feishu/client.js";
+import { feishuBaseTool } from "../src/channels/feishu/tools/base.js";
+import { feishuContentTool } from "../src/channels/feishu/tools/content.js";
+import { feishuSheetsTool } from "../src/channels/feishu/tools/sheets.js";
 
 test("resolves Wiki to the canonical object while preserving the selected table and view", async () => {
   const gateway = {
@@ -50,7 +51,7 @@ test("file transfer rejects traversal, symbolic-link escapes and existing downlo
     await mkdir(root);
     await writeFile(join(temp, "outside"), "private");
     await symlink(join(temp, "outside"), join(root, "link"));
-    const files = new FeishuFiles(root);
+    const files = new WorkspaceFiles(root);
     await assert.rejects(files.read("../outside"), /超出 Workspace/);
     await assert.rejects(files.read("link"), /超出 Workspace/);
     await assert.rejects(files.write("../outside", Buffer.from("x")), /超出 Workspace/);
@@ -69,7 +70,7 @@ test("document edits reject rich inline components and append long text in bound
       return method === "GET" ? { block: { block_type: 2, text: { elements: [{ mention_user: { user_id: "ou1" } }] } } } : { children: [] };
     },
   } as unknown as FeishuGateway;
-  const tool = feishuContentTool(gateway, new FeishuFiles("unused"));
+  const tool = feishuContentTool(gateway, new WorkspaceFiles("unused"));
   await assert.rejects((tool.execute as any)("call", { action: "update_block_text", documentId: "doc1", blockId: "blk1", revisionId: 2, text: "new" }), /组件/);
   assert.equal(calls.length, 1);
   await (tool.execute as any)("call", { action: "append_text", documentId: "doc1", text: "中".repeat(2001) });

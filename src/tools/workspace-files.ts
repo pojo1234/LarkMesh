@@ -3,8 +3,10 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 
 /** 文件 Tool 仅接受 Workspace 内的相对路径，并校验符号链接的真实目标。 */
 export class WorkspaceFiles {
+  /** 限定工具可读写的工作区根目录。 */
   constructor(private readonly root: string) {}
 
+  /** 读取时检查真实目标，写入时检查父目录以防符号链接越界。 */
   private async path(input: string, writing = false) {
     if (!input || isAbsolute(input)) throw new Error("文件路径必须是 Workspace 内的相对路径");
     const root = await realpath(this.root);
@@ -15,6 +17,7 @@ export class WorkspaceFiles {
     return actual;
   }
 
+  /** 只读取大小在限制内的非空普通文件。 */
   async read(input: string, maxBytes = 20 * 1024 * 1024) {
     const handle = await open(await this.path(input), "r");
     try {
@@ -24,6 +27,7 @@ export class WorkspaceFiles {
     } finally { await handle.close(); }
   }
 
+  /** 用独占创建保存下载结果，不覆盖已有文件。 */
   async write(input: string, data: Buffer) {
     const target = await this.path(input, true);
     const handle = await open(target, "wx", 0o600);

@@ -12,13 +12,31 @@ test("repeated shutdown signals close each component only once", async () => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const code = await new Promise<number>((resolve) => {
-    const stop = createShutdown(server, [() => { stops++; }], async () => { disconnects++; }, 1000, resolve);
+    const stop = createShutdown(server, async () => { stops++; }, async () => { disconnects++; }, 1000, resolve);
     stop();
     stop();
   });
   assert.equal(code, 0);
   assert.equal(stops, 1);
   assert.equal(disconnects, 1);
+});
+
+test("停机等待运行中的消息结束后再关闭数据库", async () => {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  let closed = false;
+  const code = new Promise<number>((resolve) => {
+    createShutdown(server, () => pending, async () => { closed = true; }, 1000, resolve)();
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(server.listening, false);
+  assert.equal(closed, false);
+  finish();
+  assert.equal(await code, 0);
+  assert.equal(closed, true);
 });
 
 test("shutdown has a deadline when an HTTP connection never finishes", async (t) => {
@@ -36,7 +54,7 @@ test("shutdown has a deadline when an HTTP connection never finishes", async (t)
   const finished = once(socket, "close");
   const codes: number[] = [];
   await new Promise<void>((resolve) => {
-    createShutdown(server, [], async () => {}, 30, (code) => {
+    createShutdown(server, async () => {}, async () => {}, 30, (code) => {
       codes.push(code);
       resolve();
     })();

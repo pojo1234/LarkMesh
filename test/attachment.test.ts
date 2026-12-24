@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import test from "node:test";
-import { createSendAttachmentTool, saveAttachments } from "../src/tools/attachment.js";
+import { saveAttachments } from "../src/conversation/attachments.js";
+import { createSendAttachmentTool } from "../src/tools/attachment.js";
 
 test("retains arbitrary attachment bytes without collisions or traversal", async () => {
   const root = await mkdtemp(join(tmpdir(), "inbox-test-"));

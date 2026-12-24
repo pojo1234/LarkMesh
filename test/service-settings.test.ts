@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ServiceSettingsStore } from "../src/admin/service-settings.js";
-import { loadConfig } from "../src/config.js";
+import { ServiceSettingsStore, validateWorkspace } from "../src/admin/service-settings.js";
+import { loadConfig, skillPaths } from "../src/config.js";
 import { conversationInstructions } from "../src/conversation/instructions.js";
 
 const env = { DATABASE_URL: "postgresql://localhost/test", PI_MODEL_API_KEY: "existing-key" };
@@ -32,15 +32,24 @@ test("服务配置独立保存，密钥不回显且留空保留，Workspace 不�
     await store.save("transcription", { url: "https://speech.example/v1/audio/transcriptions", model: "new-model", apiKey: "" }, active);
     const pending = store.describe(active);
     assert.equal(pending.model.restartRequired, true);
+    assert.equal(pending.model.modelApis[pending.model.api], "OpenAI Responses");
+    assert.equal(pending.model.thinkingLevels[pending.model.thinkingLevel], "低");
+    assert.throws(() => loadConfig({ ...env, PI_MODEL_API: "constructor" }), /不受支持/);
+    await assert.rejects(store.save("model", { ...model, thinkingLevel: "constructor" }, active), /不受支持/);
     assert.equal(pending.workspace.restartRequired, true);
     const exposed = JSON.stringify(pending);
     for (const privateValue of ["existing-key", "speech-key", workspace]) assert.ok(!exposed.includes(privateValue));
     const reopened = await ServiceSettingsStore.open(root);
     const effective = reopened.load(env);
     assert.equal(effective.pi.apiKey, "existing-key");
+    const stale = { DATABASE_URL: env.DATABASE_URL, PI_ENABLED: "true", PI_MODEL_API: "obsolete", PI_THINKING_LEVEL: "obsolete" };
+    assert.deepEqual(reopened.load(stale).pi, effective.pi);
+    assert.throws(() => loadConfig(stale), /PI_MODEL_API/);
+    assert.throws(() => loadConfig({ ...env, PI_THINKING_LEVEL: "obsolete" }), /PI_THINKING_LEVEL/);
     assert.equal(effective.transcription.apiKey, "speech-key");
     assert.equal(effective.transcription.model, "new-model");
     assert.equal(effective.workspace?.rootDir, workspace);
+    assert.equal("items" in reopened.describeSections(effective).skills, false);
     const status = reopened.describe(effective);
     assert.equal(status.model.restartRequired, false);
     assert.equal(status.workspace.restartRequired, false);
@@ -100,4 +109,24 @@ test("助手设定保存后立即用于系统提示词，支持多行和恢复�
     await store.save("assistant", { instructions: " \n " }, active);
     assert.ok(prompt().startsWith(defaultInstructions));
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("启动和保存共用工作区校验，技能目录按应用和工作区顺序加载", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-workspace-"));
+  try {
+    const store = await ServiceSettingsStore.open(root);
+    const active = store.load(env);
+    const draft = { enabled: true, rootDir: root, skillsDir: "extra" };
+    const workspace = { rootDir: root, skillsDir: join(root, "extra") };
+    await assert.rejects(validateWorkspace(workspace), /Workspace Skill 目录/);
+    await assert.rejects(store.save("workspace", draft, active), /Workspace Skill 目录/);
+    assert.equal(store.load(env).workspace, undefined);
+    await mkdir(workspace.skillsDir);
+    await store.save("workspace", draft, active);
+    await validateWorkspace(workspace);
+    assert.deepEqual(skillPaths(active.skillsDir), [active.skillsDir]);
+    assert.deepEqual(skillPaths(active.skillsDir, store.load(env).workspace), [active.skillsDir, workspace.skillsDir]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

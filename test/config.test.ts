@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, loadDatabaseConfig } from "../src/config.js";
 
 const database = { DATABASE_URL: "postgresql://test:test@localhost/test" };
+
+test("初始化数据库不依赖模型、机器人或工作区配置", () => {
+  const env = { ...database, PI_MODEL_API: "invalid", FEISHU_ENABLED: "true", LARKMESH_WORKSPACE_SKILLS_DIR: "skills" };
+  assert.deepEqual(loadDatabaseConfig(env), { databaseUrl: database.DATABASE_URL, databaseSslMode: "require" });
+  assert.throws(() => loadConfig(env), /LARKMESH_WORKSPACE_DIR/);
+});
 
 test("requires PostgreSQL for structured runtime state", () => {
   assert.throws(() => loadConfig({}), /DATABASE_URL/);

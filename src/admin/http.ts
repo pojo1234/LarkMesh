@@ -1,12 +1,13 @@
-import { ServiceSettingsError, serviceSections, type ServiceSection } from "./service-settings.js";
+/** 提供本机管理页面及其接口，集中处理来源校验、请求解析与错误响应。 */
+import { serviceSections, type ServiceSection } from "./service-settings.js";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ScheduledConflictError, type ScheduledJobService } from "../scheduled/service.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
 import type { AdminStore, PolicySnapshot } from "./store.js";
-import { BotSettingsError } from "./bot-settings.js";
-import type { ChannelPlatform } from "../conversation/channel.js";
-import { channels, validatePolicy } from "./policy.js";
+import { ConfigError } from "../config.js";
+import { channels, type ChannelPlatform } from "../channels/channel.js";
+import { validatePolicy } from "./policy.js";
 
 interface Dependencies {
   available?: boolean;
@@ -16,7 +17,7 @@ interface Dependencies {
     save(channel: ChannelPlatform, input: Record<string, unknown>): Promise<unknown>;
   };
   serviceSettings?: {
-    describe(): unknown;
+    describe(includeSkills: boolean): unknown;
     save(section: ServiceSection, input: unknown): Promise<void>;
     testModel(input: unknown): Promise<unknown>;
   };
@@ -35,6 +36,7 @@ const headers = {
   "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 };
 
+/** 为后台 JSON 响应设置统一的缓存和内容安全策略。 */
 function json(response: ServerResponse, code: number, body: unknown) {
   response.writeHead(code, { ...headers, "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(body));
@@ -46,6 +48,7 @@ const assets = new Map([
   ["/admin/console.css", ["console.css", "text/css"]],
   ["/admin/console.js", ["console.js", "text/javascript"]],
 ]);
+/** 识别 IPv4、IPv6 及映射后的本机回环地址。 */
 const localAddress = (value?: string) => value === "::1" || value === "127.0.0.1" || value === "::ffff:127.0.0.1";
 
 /** 无登录的后台只接受本机、回环 Host 及同源请求。 */
@@ -59,10 +62,13 @@ export function isLocalAdminRequest(request: Pick<IncomingMessage, "headers" | "
   return origin === undefined || origin === `http://${host.toLowerCase()}`;
 }
 
+/** 携带可安全返回给页面的 HTTP 状态和错误说明。 */
 class RequestError extends Error {
+  /** 向管理员返回明确的 HTTP 状态和可公开的错误信息。 */
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/** 限制请求体大小并解析 JSON 参数。 */
 async function readBody(request: IncomingMessage) {
   if (request.headers["content-type"]?.split(";")[0] !== "application/json") {
     throw new RequestError(415, "请求需要使用 JSON");
@@ -85,6 +91,7 @@ async function readBody(request: IncomingMessage) {
   return body as Record<string, unknown>;
 }
 
+/** 将后台路由绑定到注入的配置和任务服务。 */
 export function createAdminHandler(deps: Dependencies) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
     const url = new URL(request.url ?? "/", "http://localhost");
@@ -116,14 +123,14 @@ export function createAdminHandler(deps: Dependencies) {
       const botChannel = channels.find((channel) => path === `/admin/api/channels/${channel}/credentials`);
       const section = serviceSections.find((part) => path === `/admin/api/services/${part}`);
       if (path === "/admin/api/services" && deps.serviceSettings && method === "GET") {
-        json(response, 200, deps.serviceSettings.describe());
+        json(response, 200, deps.serviceSettings.describe(url.searchParams.get("skills") !== "0"));
       } else if (path === "/admin/api/services/model/test" && deps.serviceSettings && method === "POST") {
         const result = await deps.serviceSettings.testModel(await readBody(request));
         json(response, 200, result);
       } else if (section && deps.serviceSettings && method === "PUT") {
         await deps.serviceSettings.save(section, await readBody(request));
         deps.store.record({ kind: "admin", operation: `service_${section}_saved`, status: "completed" });
-        json(response, 200, deps.serviceSettings.describe());
+        json(response, 200, deps.serviceSettings.describe(url.searchParams.get("skills") !== "0"));
       } else if (botChannel && deps.botSettings && method === "GET") {
         json(response, 200, deps.botSettings.describe(botChannel));
       } else if (botChannel && deps.botSettings && method === "PUT") {
@@ -186,7 +193,7 @@ export function createAdminHandler(deps: Dependencies) {
       }
     } catch (error) {
       if (error instanceof RequestError) json(response, error.status, { error: error.message });
-      else if (error instanceof BotSettingsError || error instanceof ServiceSettingsError) json(response, 400, { error: error.message });
+      else if (error instanceof ConfigError) json(response, 400, { error: error.message });
       else if (error instanceof ScheduledConflictError) json(response, 409, { error: error.message });
       else {
         console.error("管理后台操作失败", error instanceof Error ? error.name : "unknown");

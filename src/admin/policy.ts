@@ -1,9 +1,7 @@
-import type { ChannelPlatform } from "../conversation/channel.js";
-import type { MemorySource } from "../memory/store.js";
+/** 统一校验渠道开关和白名单，供普通消息与定时任务复用。 */
+import { channels, type ChannelPlatform, type AccessSource } from "../channels/channel.js";
 
-export const channels = ["feishu", "wecom", "dingtalk"] as const;
-
-export interface ChannelPolicy {
+interface ChannelPolicy {
   enabled?: boolean;
   mode: "open" | "restricted";
   users: string[];
@@ -12,16 +10,15 @@ export interface ChannelPolicy {
 
 export type Policy = Record<ChannelPlatform, ChannelPolicy>;
 
-export class AdminAccessError extends Error {
-  constructor() { super("当前渠道或身份未获准执行此操作"); }
-}
-
+/** 为各渠道创建独立的默认开放策略。 */
 export function defaultPolicy(): Policy {
+  /** 每个渠道单独创建白名单数组。 */
   const entry = (): ChannelPolicy => ({ mode: "open", users: [], chats: [] });
   return { feishu: entry(), wecom: entry(), dingtalk: entry() };
 }
 
-export function accessFor(policy: Policy, source: Pick<MemorySource, "platform" | "chatId" | "senderOpenId">): boolean {
+/** 白名单模式至少配置一项，用户与会话同时配置时必须都匹配。 */
+export function accessFor(policy: Policy, source: AccessSource): boolean {
   const entry = policy[source.platform];
   if (entry.enabled === false) return false;
   if (entry.mode === "open") return true;
@@ -30,14 +27,17 @@ export function accessFor(policy: Policy, source: Pick<MemorySource, "platform" 
     && (!entry.chats.length || entry.chats.includes(source.chatId));
 }
 
+/** 拒绝数组和非对象策略。 */
 function record(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("配置格式不正确");
   return input as Record<string, unknown>;
 }
 
+/** 按已知渠道验证策略，并清理重复的白名单 ID。 */
 export function validatePolicy(input: unknown): Policy {
   const root = record(input);
   const output = defaultPolicy();
+  /** 限制白名单数量并拒绝含空白或控制字符的标识。 */
   const ids = (value: unknown): string[] => {
     if (!Array.isArray(value) || value.length > 200 || value.some((id) =>
       typeof id !== "string" || !id.trim() || id.length > 256 || /[\s\p{Cc}]/u.test(id),

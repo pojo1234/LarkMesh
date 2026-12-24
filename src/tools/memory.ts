@@ -1,11 +1,14 @@
-import { defineTool } from "./types.js";
+/** 将共享记忆的受控读写能力暴露给模型。 */
+import { defineTool } from "./tool.js";
 import { Type } from "typebox";
-import type { MemoryStore, MemorySource } from "../memory/store.js";
+import type { MessageSource } from "../channels/channel.js";
+import { formatMemory, type MemoryStore } from "../memory/store.js";
 
-export const memoryTools = (memory: MemoryStore, source: () => MemorySource) => [memoryWriteTool(memory, source), memorySearchTool(memory)];
+/** 将写入来源绑定到当前回合，查询只依赖记忆仓库。 */
+export const memoryTools = (memory: MemoryStore, source: () => MessageSource) => [memoryWriteTool(memory, source), memorySearchTool(memory)];
 
 /** 创建受控的共享记忆写入工具；来源在执行时读取，确保 steer 消息保留自己的飞书来源。 */
-function memoryWriteTool(memory: MemoryStore, source: () => MemorySource) {
+function memoryWriteTool(memory: MemoryStore, source: () => MessageSource) {
   return defineTool({
     name: "memory_write",
     label: "记录共享业务记忆",
@@ -15,6 +18,7 @@ function memoryWriteTool(memory: MemoryStore, source: () => MemorySource) {
       title: Type.String({ minLength: 1, maxLength: 80 }),
       content: Type.String({ minLength: 2, maxLength: 8_000 }),
     }),
+    /** 执行时获取最新来源，让追问写入正确的消息标识。 */
     execute: async (_toolCallId, params) => {
       const result = await memory.remember({
         kind: params.kind,
@@ -44,13 +48,11 @@ function memorySearchTool(memory: MemoryStore) {
     parameters: Type.Object({
       query: Type.String({ minLength: 1, maxLength: 500 }),
     }),
+    /** 只返回匹配摘要和计数，不暴露底层存储路径。 */
     execute: async (_toolCallId, params) => {
       const documents = await memory.search(params.query);
       const text = documents.length
-        ? documents.map((document) => {
-          const sourceType = document.sources.at(-1)?.scope.split(":", 1)[0] ?? "unknown";
-          return `[${document.id}] ${document.body}\n类型: ${document.kind}; 记录时间: ${document.updatedAt}; 来源: ${sourceType}`;
-        }).join("\n\n")
+        ? documents.map(formatMemory).join("\n\n")
         : "没有找到相关共享记忆。";
       return {
         content: [{ type: "text" as const, text }],

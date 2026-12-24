@@ -6,7 +6,6 @@ import { createSelectionTool } from "../src/tools/selection.js";
 
 const request: AgentTurnRequest = {
   scopeId: "scope",
-  channelPlatform: "feishu",
   prompt: "选择项目",
   source: {
     platform: "feishu", scope: "dm:chat", chatId: "chat", chatType: "p2p",
@@ -51,4 +50,11 @@ test("expiry, cancellation and delivery errors release the pending selection", a
     throw new Error("平台不可用");
   }), /平台不可用/);
   assert.equal(selections.isWaiting("feishu", request.source.scope), false);
+
+  token = "";
+  const waiting = selections.request(request.source, "选择项目", options, 1000, publish);
+  selections.close();
+  assert.deepEqual(await waiting, { status: "cancelled" });
+  assert.deepEqual(await selections.request(request.source, "选择项目", options, 1000, publish), { status: "cancelled" });
+  assert.equal(token, "");
 });

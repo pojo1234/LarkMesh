@@ -1,3 +1,4 @@
+/* 后台主题、布局、表单及窄屏适配。 */
 :root {
   color-scheme: only light;
   --canvas: #ffffff;
@@ -198,7 +199,8 @@ pre { margin: 10px 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; backg
   #bot-settings { width: 100%; max-width: none; max-height: 90dvh; margin: auto 0 0; border-radius: 18px 18px 0 0; padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-contrast: more) {
-  :root { --border: var(--control-border); --secondary: var(--text); --chrome: var(--surface); }
+  /* 后台主题、布局、表单及窄屏适配。 */
+:root { --border: var(--control-border); --secondary: var(--text); --chrome: var(--surface); }
   :focus-visible { outline-width: 3px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; } }

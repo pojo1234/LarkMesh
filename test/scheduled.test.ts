@@ -3,17 +3,19 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { Value } from "typebox/value";
+import { botScopeKind } from "../src/channels/channel.js";
+import { conversationStore, scheduledStore } from "./support/stores.js";
 import { PiAgent } from "../src/agent/pi.js";
 import type { AgentRuntime, AgentTurnRequest, ExternalContextEntry } from "../src/agent/runtime.js";
 import { scheduledTools } from "../src/tools/scheduled.js";
-import { ConversationStore } from "../src/conversation/repository.js";
 import { ScheduledTaskRunner, ScheduledTaskScheduler } from "../src/scheduled/scheduler.js";
 import { initialNextRun } from "../src/scheduled/schedule.js";
 import { ScheduledJobService } from "../src/scheduled/service.js";
-import { ScheduledStore } from "../src/scheduled/store.js";
 import type { ScheduledDeliveryTarget, ScheduledJob } from "../src/scheduled/types.js";
 import { initDataPaths } from "../src/storage.js";
 
+/** 调用已装配的任务工具，验证真实的参数分派逻辑。 */
 const execute = async (service: ScheduledJobService, name: string, source: () => any, params: unknown) => {
   const tool = scheduledTools(service, source).find((item) => item.name === name);
   assert.ok(tool);
@@ -21,36 +23,30 @@ const execute = async (service: ScheduledJobService, name: string, source: () =>
 };
 
 test("creates and manages a scheduled job for the current creator and scope", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-scheduled-tools-"));
-  try {
-    const paths = await initDataPaths(root);
-    const store = new ScheduledStore(paths);
-    const service = new ScheduledJobService(store);
-    const source = () => ({
-      platform: "feishu" as const,
-      messageId: "om_create",
-      chatId: "oc_group",
-      chatType: "group",
-      scope: "group:oc_group",
-      senderOpenId: "ou_owner",
-    });
-    const created = await execute(service, "scheduled_task", source, {
-      action: "create",
-      name: "每日巡检",
-      instruction: "汇总线上问题",
-      schedule: { kind: "cron", expression: "0 9 * * *", timezone: "Asia/Shanghai" },
-    });
-    const job = await store.readJob(created.details.jobId);
-    assert.equal(job?.creatorOpenId, "ou_owner");
-    assert.equal(job?.delivery.scope, "group:oc_group");
-    assert.equal(job?.enabled, true);
-    await execute(service, "scheduled_task", source, { action: "pause", jobId: job?.id });
-    assert.equal((await store.readJob(created.details.jobId))?.enabled, false);
-    const listed = await execute(service, "scheduled_task", source, { action: "list" });
-    assert.match(listed.content[0].text, /暂停｜每日巡检/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  const store = scheduledStore();
+  const service = new ScheduledJobService(store);
+  const source = () => ({
+    platform: "feishu" as const,
+    messageId: "om_create",
+    chatId: "oc_group",
+    chatType: "group",
+    scope: "group:oc_group",
+    senderOpenId: "ou_owner",
+  });
+  const created = await execute(service, "scheduled_task", source, {
+    action: "create",
+    name: "每日巡检",
+    instruction: "汇总线上问题",
+    schedule: { kind: "cron", expression: "0 9 * * *", timezone: "Asia/Shanghai" },
+  });
+  const job = await store.readJob(created.details.jobId);
+  assert.equal(job?.creatorOpenId, "ou_owner");
+  assert.equal(job?.delivery.scope, "group:oc_group");
+  assert.equal(job?.enabled, true);
+  await execute(service, "scheduled_task", source, { action: "pause", jobId: job?.id });
+  assert.equal((await store.readJob(created.details.jobId))?.enabled, false);
+  const listed = await execute(service, "scheduled_task", source, { action: "list" });
+  assert.match(listed.content[0].text, /暂停｜每日巡检/);
 });
 
 test("computes common five-field cron expressions in the requested timezone", () => {
@@ -62,31 +58,26 @@ test("computes common five-field cron expressions in the requested timezone", ()
 });
 
 test("normalizes relative delays to a one-time absolute schedule", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-scheduled-after-"));
-  try {
-    const store = new ScheduledStore(await initDataPaths(root));
-    const service = new ScheduledJobService(store);
-    const created = await execute(service, "scheduled_task", () => ({
-      platform: "feishu" as const,
-      messageId: "om_after",
-      chatId: "oc_group",
-      chatType: "group",
-      scope: "group:oc_group",
-      senderOpenId: "ou_owner",
-    }), {
-      action: "create",
-      name: "十秒后提醒",
-      instruction: "发送测试消息",
-      schedule: { kind: "after", delaySeconds: 10 },
-    });
-    const job = await store.readJob(created.details.jobId);
-    assert.equal(job?.schedule.kind, "at");
-    assert.equal(job?.nextRunAt, job?.schedule.kind === "at" ? job.schedule.at : undefined);
-    assert.equal(new Date(job!.nextRunAt).getTime() - new Date(job!.createdAt).getTime(), 10_000);
-    assert.match(job!.nextRunAt, /Z$/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  const store = scheduledStore();
+  const service = new ScheduledJobService(store);
+  const created = await execute(service, "scheduled_task", () => ({
+    platform: "feishu" as const,
+    messageId: "om_after",
+    chatId: "oc_group",
+    chatType: "group",
+    scope: "group:oc_group",
+    senderOpenId: "ou_owner",
+  }), {
+    action: "create",
+    name: "十秒后提醒",
+    instruction: "发送测试消息",
+    schedule: { kind: "after", delaySeconds: 10 },
+  });
+  const job = await store.readJob(created.details.jobId);
+  assert.equal(job?.schedule.kind, "at");
+  assert.equal(job?.nextRunAt, job?.schedule.kind === "at" ? job.schedule.at : undefined);
+  assert.equal(new Date(job!.nextRunAt).getTime() - new Date(job!.createdAt).getTime(), 10_000);
+  assert.match(job!.nextRunAt, /Z$/);
 });
 
 test("rejects absolute schedules without an explicit timezone", () => {
@@ -100,71 +91,110 @@ test("rejects absolute schedules without an explicit timezone", () => {
 });
 
 test("runs a due task once, pushes its result, and attaches it to the conversation", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-scheduled-runner-"));
-  try {
-    const paths = await initDataPaths(root);
-    const store = new ScheduledStore(paths);
-    const jobs = new ScheduledJobService(store);
-    const appended: ExternalContextEntry[] = [];
-    const requests: AgentTurnRequest[] = [];
-    const agent: AgentRuntime = {
-      async run(request) {
-        requests.push(request);
-        return { sessionId: "scheduled-session", text: "巡检完成：没有发现异常。" };
-      },
-      async appendExternalContext(entry) {
-        appended.push(entry);
-      },
-    };
-    const sent: ScheduledDeliveryTarget[] = [];
-    const publisher = {
-      async sendScheduled(target: ScheduledDeliveryTarget) {
-        sent.push(target);
-        return { messageId: "om_scheduled_result", threadId: target.threadId };
-      },
-    };
-    const scheduledAt = "2026-12-07T01:00:00.000Z";
-    const job: ScheduledJob = {
-      id: "job-1",
-      name: "测试巡检",
-      schedule: { kind: "at", at: scheduledAt },
-      instruction: "检查系统状态",
-      creatorOpenId: "ou_owner",
-      delivery: { channel: "feishu", chatId: "oc_group", scope: "group:oc_group" },
-      enabled: true,
-      nextRunAt: scheduledAt,
-      createdAt: scheduledAt,
-      updatedAt: scheduledAt,
-    };
-    await store.writeJob(job);
-    const scheduler = new ScheduledTaskScheduler(
-      store,
-      jobs,
-      new ScheduledTaskRunner(store, agent, new Map([["feishu", publisher]])),
-    );
-    await scheduler.tick(new Date("2026-12-07T01:00:01.000Z"));
-    await scheduler.tick(new Date("2026-12-07T01:00:02.000Z"));
+  const store = scheduledStore();
+  const appended: ExternalContextEntry[] = [];
+  const requests: AgentTurnRequest[] = [];
+  const agent: AgentRuntime = {
+    async run(request) {
+      requests.push(request);
+      return { sessionId: "scheduled-session", text: "巡检完成：没有发现异常。" };
+    },
+    async appendExternalContext(entry) {
+      appended.push(entry);
+    },
+  };
+  const sent: ScheduledDeliveryTarget[] = [];
+  const publisher = {
+    async sendScheduled(target: ScheduledDeliveryTarget) {
+      sent.push(target);
+      return { messageId: "om_scheduled_result", messageIds: ["om_scheduled_result", "part-2"] };
+    },
+  };
+  const scheduledAt = "2026-12-07T01:00:00.000Z";
+  const job: ScheduledJob = {
+    id: "job-1",
+    name: "测试巡检",
+    schedule: { kind: "at", at: scheduledAt },
+    instruction: "检查系统状态",
+    creatorOpenId: "ou_owner",
+    delivery: { channel: "feishu", chatId: "oc_group", scope: "group:oc_group" },
+    enabled: true,
+    nextRunAt: scheduledAt,
+    createdAt: scheduledAt,
+    updatedAt: scheduledAt,
+  };
+  await store.insertJob(job);
+  const scheduler = new ScheduledTaskScheduler(
+    store,
+    new ScheduledTaskRunner(store, agent, publisher.sendScheduled),
+  );
+  const due = new Date("2026-12-07T01:00:01.000Z");
+  await Promise.all([scheduler.tick(due), scheduler.tick(due)]);
+  await scheduler.tick(new Date("2026-12-07T01:00:02.000Z"));
 
-    const runs = await store.listRuns();
-    assert.equal(runs.length, 1);
-    assert.equal(runs[0]?.status, "completed");
-    assert.equal(runs[0]?.contextAttached, true);
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0]?.allowScheduling, false);
-    assert.equal(sent.length, 1);
-    assert.equal(appended[0]?.scope, "group:oc_group");
-    assert.match(appended[0]?.content ?? "", /巡检完成/);
-    assert.equal((await store.readJob("job-1"))?.enabled, false);
-    assert.equal((await store.readDelivery("om_scheduled_result"))?.runId, runs[0]?.id);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  const runs = [...store.runs.values()];
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0]?.status, "completed");
+  assert.equal(runs[0]?.contextAttached, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.scheduled, true);
+  assert.equal(sent.length, 1);
+  assert.equal(appended[0]?.scope, "group:oc_group");
+  assert.match(appended[0]?.content ?? "", /巡检完成/);
+  assert.equal((await store.readJob("job-1"))?.enabled, false);
+  assert.equal((await store.readDeliveredRun("feishu", "om_scheduled_result"))?.id, runs[0]?.id);
+  const jobs = new ScheduledJobService(store);
+  const source = requests[0]!.source;
+  assert.equal((await jobs.result({ messageId: "part-2" }, source)).id, runs[0]?.id);
+  await assert.rejects(jobs.result({ messageId: "part-2" }, {
+    ...source, scope: "group:other", senderOpenId: "other",
+  }), /无权读取/);
+});
+
+test("机器人不匹配时保留任务，恢复后提前执行一次，停机等到回执保存", async () => {
+  const store = scheduledStore();
+  const jobs = new ScheduledJobService(store);
+  const source = {
+    platform: "wecom" as const, messageId: "origin", chatType: "single", chatId: "u:1",
+    scope: "wecom:bot:dm:u:1", senderOpenId: "u:1",
+  };
+  const job = await jobs.create({
+    name: "提醒", instruction: "通知", schedule: { kind: "after", delaySeconds: 60 },
+  }, source);
+  await jobs.mutate("run_now", job.id, source);
+  let bot = "other";
+  let release!: () => void;
+  const delivery = new Promise<void>((resolve) => { release = resolve; });
+  const runner = new ScheduledTaskRunner(store, {
+    /** 无模型执行，投递时等待测试放行。 */
+    async run() { return { text: "提醒" }; },
+  }, async () => {
+    await delivery;
+    return { messageId: "receipt" };
+  });
+  const scheduler = new ScheduledTaskScheduler(store, runner, 1000,
+    (target) => !!botScopeKind("wecom", bot, target.chatId, target.scope));
+  await scheduler.tick();
+  assert.equal(store.runs.size, 0);
+  assert.equal((await store.readJob(job.id))?.enabled, true);
+  bot = "bot";
+  const tick = scheduler.tick();
+  let stopped = false;
+  const stop = scheduler.stop().then(() => { stopped = true; });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false);
+  assert.equal((await store.readJob(job.id))?.enabled, false);
+  release();
+  await stop;
+  assert.equal((await store.readDeliveredRun("wecom", "receipt"))?.jobId, job.id);
+  await tick;
 });
 
 test("persists a scheduled result in the target Pi conversation without a model turn", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-scheduled-context-"));
   try {
     const paths = await initDataPaths(root);
+    const conversations = conversationStore();
     const agent = new PiAgent({
       enabled: true,
       provider: "test",
@@ -174,14 +204,14 @@ test("persists a scheduled result in the target Pi conversation without a model 
       apiKey: "test",
       thinkingLevel: "off",
       vision: false,
-    }, paths, join(root, "skills"), new ConversationStore(paths), () => [], "测试提示词");
+    }, paths, join(root, "skills"), conversations, () => [], "测试提示词");
     await agent.appendExternalContext({
       scope: "group:oc_group",
       customType: "scheduled_result",
       content: "<scheduled_result>巡检完成</scheduled_result>",
       details: { runId: "run-1" },
     });
-    const binding = await new ConversationStore(paths).readBinding("group:oc_group");
+    const binding = conversations.bindings.get("group:oc_group");
     assert.ok(binding?.sessionFile);
     assert.match(await readFile(binding.sessionFile, "utf8"), /scheduled_result/);
     assert.match(await readFile(binding.sessionFile, "utf8"), /巡检完成/);
@@ -191,47 +221,91 @@ test("persists a scheduled result in the target Pi conversation without a model 
 });
 
 test("records and announces a scheduled execution failure", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-scheduled-failure-"));
-  try {
-    const paths = await initDataPaths(root);
-    const store = new ScheduledStore(paths);
-    const run = {
-      id: "run-failed",
-      jobId: "job-failed",
-      scheduledAt: "2026-12-07T01:00:00.000Z",
-      idempotencyKey: "job-failed:2026-12-07T01:00:00.000Z",
-      status: "running" as const,
-      startedAt: "2026-12-07T01:00:00.000Z",
-      contextAttached: false,
-    };
-    await store.claimRun(run);
-    const announcements: string[] = [];
-    const agent: AgentRuntime = {
-      async run() { throw new Error("model unavailable"); },
-    };
-    const job: ScheduledJob = {
-      id: "job-failed",
-      name: "失败巡检",
-      schedule: { kind: "at", at: run.scheduledAt },
-      instruction: "检查系统状态",
-      creatorOpenId: "ou_owner",
-      delivery: { channel: "feishu", chatId: "oc_group", scope: "group:oc_group" },
-      enabled: false,
-      nextRunAt: run.scheduledAt,
-      createdAt: run.scheduledAt,
-      updatedAt: run.scheduledAt,
-    };
-    const runner = new ScheduledTaskRunner(store, agent, new Map([["feishu", {
-      async sendScheduled(_target, message) {
-        announcements.push(message.text);
-        return { messageId: "om_failed" };
-      },
-    }]]));
-    await assert.rejects(runner.execute(job, run), /model unavailable/);
-    assert.equal((await store.readRun(run.id))?.status, "failed");
-    assert.match(announcements[0] ?? "", /执行失败/);
-    assert.equal((await store.readDelivery("om_failed"))?.runId, run.id);
-  } finally {
-    await rm(root, { recursive: true, force: true });
+  const store = scheduledStore();
+  const run = {
+    id: "run-failed",
+    jobId: "job-failed",
+    scheduledAt: "2026-12-07T01:00:00.000Z",
+    idempotencyKey: "job-failed:2026-12-07T01:00:00.000Z",
+    status: "running" as const,
+    startedAt: "2026-12-07T01:00:00.000Z",
+    contextAttached: false,
+  };
+  const announcements: string[] = [];
+  const agent: AgentRuntime = {
+    async run() { throw new Error("model unavailable"); },
+  };
+  const job: ScheduledJob = {
+    id: "job-failed",
+    name: "失败巡检",
+    schedule: { kind: "at", at: run.scheduledAt },
+    instruction: "检查系统状态",
+    creatorOpenId: "ou_owner",
+    delivery: { channel: "feishu", chatId: "oc_group", scope: "group:oc_group" },
+    enabled: true,
+    nextRunAt: run.scheduledAt,
+    createdAt: run.scheduledAt,
+    updatedAt: run.scheduledAt,
+  };
+  await store.insertJob(job);
+  assert.ok(await store.claimRun(run));
+  const runner = new ScheduledTaskRunner(store, agent, async (_target, message) => {
+    announcements.push(message.text);
+    return { messageId: "om_failed" };
+  });
+  const writes: string[] = [];
+  const update = store.updateRun;
+  /** 失败通知只追加回执，避免再次写入同一失败状态。 */
+  store.updateRun = async (item) => { writes.push(item.status); await update(item); };
+  await assert.rejects(runner.execute(job, run), /model unavailable/);
+  assert.deepEqual(writes, ["failed"]);
+  assert.equal((await store.readRun(run.id))?.status, "failed");
+  assert.match(announcements[0] ?? "", /执行失败/);
+  assert.equal((await store.readDeliveredRun("feishu", "om_failed"))?.id, run.id);
+});
+
+test("企微私聊任务保留私聊来源，消息送达后回执写入异常不触发第二次通知", async () => {
+  const store = scheduledStore();
+  const service = new ScheduledJobService(store);
+  const source = {
+    platform: "wecom" as const, messageId: "origin", chatType: "single", chatId: "u:1",
+    scope: "wecom:bot:dm:u:1", senderOpenId: "u:1",
+  };
+  const job = await service.create({
+    name: "提醒", instruction: "通知", schedule: { kind: "after", delaySeconds: 60 },
+  }, source);
+  let sends = 0;
+  const runner = new ScheduledTaskRunner(store, {
+    async run(request) {
+      assert.equal(request.source.chatType, "p2p");
+      assert.equal(request.source.scope, source.scope);
+      return { sessionId: "task", text: "通知" };
+    },
+  }, async () => {
+    sends++;
+    return { messageId: "sent" };
+  });
+  store.writeDelivery = async () => { throw new Error("storage failure"); };
+  const run = {
+    id: "run", jobId: job.id, idempotencyKey: job.id, scheduledAt: job.nextRunAt,
+    startedAt: job.nextRunAt, status: "running" as const, contextAttached: false,
+  };
+  assert.ok(await store.claimRun(run));
+  await assert.rejects(runner.execute(job, run), /storage failure/);
+  assert.equal(sends, 1);
+  assert.equal((await store.readRun("run"))?.status, "completed");
+  await assert.rejects(service.result({ runId: "run" }, { ...source, platform: "dingtalk" }), /无权读取/);
+});
+
+test("定时任务变更共用参数约束，拒绝未知动作、缺少任务 ID 或附加参数", () => {
+  const tools = scheduledTools(new ScheduledJobService(scheduledStore()), () => {
+    throw new Error("校验参数无需读取会话");
+  });
+  const schema = tools.find((tool) => tool.name === "scheduled_task")!.parameters;
+  for (const action of ["pause", "resume", "delete", "run_now"]) {
+    assert.ok(Value.Check(schema, { action, jobId: "job" }));
+    assert.ok(!Value.Check(schema, { action }));
+    assert.ok(!Value.Check(schema, { action, jobId: "job", extra: 1 }));
   }
+  assert.ok(!Value.Check(schema, { action: "unknown", jobId: "job" }));
 });

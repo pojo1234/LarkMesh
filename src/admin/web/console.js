@@ -1,9 +1,12 @@
+/** 渲染本地管理后台，处理配置表单、任务操作与活动查询。 */
+/** 按页面约定的唯一标识定位元素。 */
 const byId = (id) => document.getElementById(id);
 const content = byId("content");
 const feedback = byId("feedback");
 const theme = byId("theme");
 const themeKey = "larkmesh.admin.theme";
 
+/** 应用用户选择的主题。 */
 function applyTheme(value) {
   const next = value === "dark" ? "dark" : "light";
   document.documentElement.dataset.theme = next;
@@ -38,24 +41,30 @@ let loading = 0;
 const filters = { channel: "", kind: "", status: "", search: "" };
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 
+/** 对插入模板的动态文本进行 HTML 转义。 */
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (symbol) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[symbol]);
 }
+/** 将接口时间格式化为本地可读时间。 */
 function date(value) {
   if (!value) return "—";
   const time = new Date(value);
   return Number.isNaN(time.valueOf()) ? "—" : dateFormat.format(time);
 }
+/** 构建带状态颜色的文本标签。 */
 function badge(text, tone = "") { return `<span class="badge ${tone}">${esc(text)}</span>`; }
+/** 将连接状态转换为中文标签和颜色。 */
 function stateBadge(state) {
   return badge(statusLabels[state] || state, ["connected", "ready", "completed"].includes(state) ? "good"
     : ["failed", "denied"].includes(state) ? "bad" : ["connecting", "reconnecting", "running"].includes(state) ? "warn" : "");
 }
+/** 在当前页面显示操作成功或失败提示。 */
 function showFeedback(message = "", error = false) {
   feedback.textContent = message;
   feedback.classList.toggle("error", error);
 }
+/** 统一发送管理请求并解析错误信息。 */
 async function api(route, options = {}) {
   const response = await fetch(`/admin/api/${route}`, {
     method: options.method || "GET",
@@ -66,15 +75,18 @@ async function api(route, options = {}) {
   if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`);
   return data;
 }
+/** 渲染带标题和空状态的可访问表格。 */
 function table(headers, rows, empty, label = "数据表格", variant = "") {
   if (!rows.length) return `<p class="empty">${esc(empty)}</p>`;
   return `<div class="table-wrap ${variant}" role="region" aria-label="${esc(label)}" tabindex="0"><table><thead><tr>${headers.map((header) => `<th scope="col">${esc(header)}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((row) => `<tr>${row}</tr>`).join("")}</tbody></table></div>`;
 }
+/** 组合页面的分区标题、操作区和内容。 */
 function panel(heading, body, aside = "") {
   return `<section class="panel"><div class="panel-head"><h2>${esc(heading)}</h2>${aside}</div>${body}</section>`;
 }
 
+/** 展示机器人连接状态与渠道配置入口。 */
 function channelsPage() {
   const enabled = runtime.channels.filter((channel) => channel.enabled);
   const connected = enabled.filter(({ state }) => ["connected", "ready"].includes(state));
@@ -98,6 +110,7 @@ function channelsPage() {
       <div><strong>视觉能力</strong><p class="muted">${model.enabled && model.vision ? "已启用" : "未启用"}</p></div>
       <div><strong>配置来源</strong><p class="muted"><a href="#services">查看和编辑模型配置</a></p></div></div>`);
 }
+/** 渲染各渠道的用户与会话白名单。 */
 function accessPage() {
   const entry = policy.settings[selectedChannel];
   content.innerHTML = `<div class="tabs" aria-label="选择渠道">${Object.entries(names).map(([id, name]) =>
@@ -112,11 +125,13 @@ function accessPage() {
       <button class="primary" type="submit">保存 ${esc(names[selectedChannel])} 配置</button>
     </form>`;
 }
+/** 将调度规则转换为列表中的简短描述。 */
 function schedule(trigger) {
   if (trigger.kind === "at") return `一次 · ${date(trigger.at)}`;
   if (trigger.kind === "every") return `每 ${trigger.intervalMinutes} 分钟`;
   return `${trigger.expression} · ${trigger.timezone}`;
 }
+/** 渲染定时任务及可用操作。 */
 function jobsPage() {
   const rows = visibleJobs.map((job) => {
     const paused = runtime.channels.some((channel) => channel.id === job.delivery.channel && !channel.enabled);
@@ -131,12 +146,17 @@ function jobsPage() {
   content.innerHTML = panel("任务列表", table(["任务", "原会话", "状态", "下次执行", "操作"], rows,
     "还没有定时任务。可以在已接入的机器人会话中创建。", "定时任务"), `<span class="helper">${visibleJobs.length} 项任务</span>`);
 }
+/** 筛选栏和服务配置共用下拉选项，值与标签都按文本转义。 */
+function options(values, active) {
+  return Object.entries(values).map(([value, label]) =>
+    `<option value="${esc(value)}" ${value === active ? "selected" : ""}>${esc(label)}</option>`).join("");
+}
+
+/** 加载并渲染当前筛选条件下的活动记录。 */
 async function activityPage(view) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
   const items = await api(`activity?${query}`);
   if (view !== loading) return;
-  const options = (values, active) => Object.entries(values).map(([value, label]) =>
-    `<option value="${value}" ${value === active ? "selected" : ""}>${esc(label)}</option>`).join("");
   content.innerHTML = `<form class="filters" id="filter-form">
     <label class="filter-field">渠道<select name="channel">${options({ "": "全部渠道", ...names }, filters.channel)}</select></label>
     <label class="filter-field">类型<select name="kind">${options({ "": "全部类型", ...kinds }, filters.kind)}</select></label>
@@ -151,7 +171,9 @@ async function activityPage(view) {
     "没有符合筛选条件的运行记录。", "最近操作"));
 }
 
+/** 解析地址中的页面名，未知页面回到渠道列表。 */
 function page() { const value = location.hash.slice(1); return Object.hasOwn(namesFor, value) ? value : "channels"; }
+/** 加载当前页面所需的数据并更新导航和焦点。 */
 async function loadPage(forceFocus = false) {
   const view = ++loading;
   const current = page();
@@ -172,7 +194,7 @@ async function loadPage(forceFocus = false) {
       if (view !== loading) return;
       runtime = status; policy = snapshot; channelsPage();
     } else if (current === "services") {
-      const snapshot = await api("services");
+      const snapshot = await api(selectedService === "skills" ? "services" : "services?skills=0");
       if (view !== loading) return;
       services = snapshot;
       servicesPage();
@@ -196,6 +218,7 @@ async function loadPage(forceFocus = false) {
     }
   }
 }
+/** 按配置生成带提示的输入框。 */
 function serviceInput(name, label, value, { type = "text", hint = "", required = false } = {}) {
   return `<div class="field"><label for="service-${name}">${esc(label)}</label>
     <input id="service-${name}" name="${name}" type="${type}" value="${esc(value)}"${required ? " required" : ""}
@@ -203,18 +226,22 @@ function serviceInput(name, label, value, { type = "text", hint = "", required =
       ${hint ? `aria-describedby="service-${name}-hint"` : ""}>
     ${hint ? `<p id="service-${name}-hint">${esc(hint)}</p>` : ""}</div>`;
 }
+/** 按当前配置生成下拉选项。 */
 function serviceSelect(name, label, choices, active) {
   return `<div class="field"><label for="service-${name}">${esc(label)}</label><select id="service-${name}" name="${name}">
-    ${Object.entries(choices).map(([value, title]) => `<option value="${esc(value)}" ${value === active ? "selected" : ""}>${esc(title)}</option>`).join("")}
+    ${options(choices, active)}
     </select></div>`;
 }
+/** 生成服务配置中的布尔开关。 */
 function serviceCheck(name, label, checked) {
   return `<label class="check-label"><input type="checkbox" name="${name}" ${checked ? "checked" : ""}>${esc(label)}</label>`;
 }
+/** 仅展示已有密钥状态，不回填密钥内容。 */
 function keyField(heading, hasKey) {
   return serviceInput("apiKey", heading, "", { type: "password",
     hint: hasKey ? "已保存密钥。留空会保留原值。" : "尚未配置密钥。保存后不会显示密钥原文。" });
 }
+/** 按分组展示模型、工作区及助手配置。 */
 function servicesPage() {
   const current = services[selectedService];
   const isAssistant = selectedService === "assistant";
@@ -232,8 +259,8 @@ ${esc(current.instructions || current.defaultInstructions)}</textarea>
     fields = `<div class="field-grid">${serviceCheck("enabled", "启用模型", current.enabled)}${serviceCheck("vision", "启用视觉能力", current.vision)}</div>
       <div class="field-grid">${serviceInput("provider", "提供方标识", current.provider, { required: true })}
         ${serviceInput("modelId", "模型 ID", current.modelId)}
-        ${serviceSelect("api", "API 协议", { "openai-responses": "OpenAI Responses", "openai-completions": "OpenAI Chat Completions", "anthropic-messages": "Anthropic Messages" }, current.api)}
-        ${serviceSelect("thinkingLevel", "思考级别", { off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高" }, current.thinkingLevel)}
+        ${serviceSelect("api", "API 协议", current.modelApis, current.api)}
+        ${serviceSelect("thinkingLevel", "思考级别", current.thinkingLevels, current.thinkingLevel)}
       </div>
       <div class="field-grid">${serviceInput("baseUrl", "模型服务地址", current.baseUrl, { type: "url", hint: "填写 API 基址。OpenAI 地址通常以 /v1 结尾；Anthropic 官方地址是 https://api.anthropic.com。" })}
         ${keyField("API Key", current.hasKey)}
@@ -268,6 +295,7 @@ ${esc(current.instructions || current.defaultInstructions)}</textarea>
       </div>`, `<div class="actions">${isAssistant ? badge(current.instructions ? "自定义" : "默认设定") : badge(current.source === "console" ? "后台配置" : "环境变量")}${current.restartRequired ? badge("待重启", "warn") : ""}</div>`)}
     </form>${extra}`;
 }
+/** 将表单字段转换为服务配置请求。 */
 function readServiceForm(form) {
   const fields = new FormData(form);
   const dto = Object.fromEntries(fields);
@@ -276,11 +304,13 @@ function readServiceForm(form) {
   }
   return dto;
 }
+/** 将校验或保存结果显示在对应配置分组。 */
 function serviceFeedback(element, message, error = false) {
   element.classList.toggle("error", error);
   element.textContent = message;
 }
 
+/** 提交携带版本号的访问策略。 */
 async function savePolicy(settings) {
   const updated = await api("policy", { method: "PUT", body: { revision: policy.revision, settings } });
   policy = updated;
@@ -293,6 +323,7 @@ const botFields = {
   dingtalk: { id: "Client ID", secret: "Client Secret", identity: "Robot Code（可选）" }
 };
 let botView = 0;
+/** 打开选中渠道的机器人配置表单。 */
 async function openBotSettings(channel) {
   if (!Object.hasOwn(botFields, channel)) return;
   const view = ++botView;
@@ -362,6 +393,7 @@ byId("bot-content").addEventListener("submit", async (event) => {
   }
 });
 
+/** 展示任务详情和最近执行情况。 */
 async function openJob(id) {
   const job = visibleJobs.find((entry) => entry.id === id);
   if (!job) return;
@@ -381,6 +413,7 @@ async function openJob(id) {
   }
 }
 
+/** 在触发即时执行前展示具体任务供确认。 */
 function confirmRun(job) {
   const dialog = byId("run-confirm");
   byId("run-description").textContent = `「${job.name}」将进入执行队列，结果会发送到原会话。`;
@@ -392,6 +425,7 @@ function confirmRun(job) {
   });
 }
 
+/** 页面刷新后将焦点还给触发操作的控件。 */
 function restoreAction(selector) {
   const control = content.querySelector(selector);
   if (control instanceof HTMLElement && !control.matches(":disabled")) control.focus({ preventScroll: true });
@@ -408,7 +442,8 @@ content.addEventListener("click", async (event) => {
     if (serviceTab) {
       selectedService = serviceTab;
       showFeedback();
-      servicesPage();
+      if (serviceTab === "skills" && !services.skills.items) await loadPage();
+      else servicesPage();
       restoreAction(`[data-service-tab="${CSS.escape(serviceTab)}"]`);
       return;
     }
@@ -468,7 +503,9 @@ content.addEventListener("submit", async (event) => {
     if (testButton) testButton.disabled = true;
     serviceFeedback(output, "正在保存…");
     try {
-      const snapshot = await api(`services/${section}`, { method: "PUT", body: readServiceForm(form) });
+      const snapshot = await api(`services/${section}${section === "skills" ? "" : "?skills=0"}`, {
+        method: "PUT", body: readServiceForm(form),
+      });
       if (!form.isConnected) return;
       services = snapshot;
       servicesPage();
@@ -496,6 +533,7 @@ content.addEventListener("submit", async (event) => {
   try {
     const values = new FormData(form);
     const settings = structuredClone(policy.settings);
+    /** 兼容粘贴的多行白名单和中英文逗号分隔的标识。 */
     const ids = (name) => String(values.get(name)).split(/[\s,，]+/).filter(Boolean);
     settings[selectedChannel] = {
       ...settings[selectedChannel], mode: values.get("mode"), users: ids("users"), chats: ids("chats"),

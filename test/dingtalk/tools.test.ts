@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DingtalkGateway } from "../../src/dingtalk/client.js";
-import { createDingtalkDirectoryTool } from "../../src/tools/dingtalk/directory.js";
-import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "../../src/tools/dingtalk/tables.js";
+import { DingtalkGateway } from "../../src/channels/dingtalk/client.js";
+import { createDingtalkDirectoryTool } from "../../src/channels/dingtalk/tools/directory.js";
+import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "../../src/channels/dingtalk/tools/tables.js";
 
 const source = () => ({
   platform: "dingtalk" as const, senderOpenId: "staff", messageId: "msg", chatId: "cid", chatType: "group", scope: "scope",

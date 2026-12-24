@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadConfig } from "../../src/config.js";
-import { cardComponents, cardMessages, parseDingtalkSelection } from "../../src/dingtalk/cards.js";
-import { DingtalkGateway } from "../../src/dingtalk/client.js";
-import { dingtalkScope, normalizeDingtalkMessage } from "../../src/dingtalk/events.js";
+import { cardComponents, cardMessages, parseDingtalkSelection } from "../../src/channels/dingtalk/cards.js";
+import { DingtalkGateway } from "../../src/channels/dingtalk/client.js";
+import { scopeKey } from "../../src/channels/channel.js";
+import { normalizeDingtalkMessage } from "../../src/channels/dingtalk/events.js";
 
 const config = { enabled: true, clientId: "app", clientSecret: "test-secret", cardsEnabled: true };
 const base = { msgId: "msg", senderStaffId: "staff", senderId: "opaque", chatbotUserId: "bot" };
@@ -32,7 +33,7 @@ test("钉钉定时任务使用稳定会话目标，且校验机器人所属范�
       : { processQueryKey: `receipt-${calls.length}` });
   });
   const delivery = (id: string, kind: "dm" | "group", bot = "app") => ({
-    channel: "dingtalk" as const, chatId: id, scope: dingtalkScope(bot, { id, kind }),
+    channel: "dingtalk" as const, chatId: id, scope: scopeKey("dingtalk", bot, kind, id),
   });
   await gateway.sendScheduled(delivery("cid", "group"), { kind: "answer", text: "日报" });
   await gateway.sendScheduled(delivery("staff", "dm"), { kind: "answer", text: "提醒" });
@@ -41,6 +42,9 @@ test("钉钉定时任务使用稳定会话目标，且校验机器人所属范�
   assert.equal(calls[2]?.path, "/v1.0/robot/oToMessages/batchSend");
   assert.deepEqual(calls[2]?.body.userIds, ["staff"]);
   await assert.rejects(gateway.sendScheduled(delivery("cid", "group", "another"), { kind: "answer", text: "日报" }), /不匹配/);
+  gateway.stop();
+  await assert.rejects(gateway.sendScheduled(delivery("cid", "group"), { kind: "answer", text: "日报" }), /连接已关闭/);
+  assert.equal(calls.length, 3);
 });
 
 test("钉钉单选卡片只接受对应卡片的回调 token", () => {
@@ -137,8 +141,8 @@ test("钉钉图片优先使用标准下载码，换链失败时才尝试图片�
     });
     assert.equal(message?.text, "看图");
     assert.equal(message?.imageKeys?.length, 1);
-    assert.ok(message?.imageKey);
-    const image = await gateway.downloadImage(message.messageId, message.imageKey);
+    assert.ok(message?.imageKeys?.[0]);
+    const image = await gateway.downloadImage(message.messageId, message.imageKeys[0]);
     assert.equal(image.mimeType, "image/png");
     assert.deepEqual(codes, primaryFails ? ["standard", "alternate"] : ["standard"]);
   }

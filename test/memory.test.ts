@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -35,6 +35,10 @@ test("persists and searches shared Markdown memory", async () => {
     });
     assert.equal(duplicate.created, false);
     assert.equal(duplicate.document.sources.length, 2);
+    for (const scope of ["dingtalk:bot:group:a", "dingtalk:bot:group:b", "dingtalk:bot:group:a"]) {
+      await store.remember({ body: saved.document.body, kind: "durable", source: { ...source, platform: "dingtalk", scope } });
+    }
+    assert.equal((await store.search("退款周期"))[0]?.sources.length, 4);
 
     await store.remember({
       body: "今天正在排查商家退款页面错误",
@@ -56,6 +60,51 @@ test("persists and searches shared Markdown memory", async () => {
       store.remember({ body: "API_KEY: sk-test-secret", kind: "durable", source }),
       /凭据或验证码/,
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("并发写入同一条共享记忆合并来源，失败的输入不会阻塞后续写入", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-queue-"));
+  try {
+    const store = new MemoryStore(dir, join(dir, "MEMORY.md"));
+    const source = {
+      platform: "wecom" as const, chatId: "group", chatType: "group", scope: "wecom:bot:group:group",
+    };
+    const writes = ["", "并发写入的业务规则", "并发写入的业务规则"].map((body, index) =>
+      store.remember({ body, kind: "durable", source: { ...source, messageId: String(index) } }));
+    const results = await Promise.allSettled(writes);
+    assert.deepEqual(results.map((item) => item.status), ["rejected", "fulfilled", "fulfilled"]);
+    const saved = await store.search("业务规则");
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0]?.sources.map((item) => item.messageId), ["1", "2"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("共享记忆按不同检索词命中数排序，更新和晋升保留手写内容", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-block-"));
+  try {
+    const store = new MemoryStore(dir, join(dir, "MEMORY.md"));
+    const source = { platform: "feishu" as const, chatId: "c", chatType: "group", scope: "group:c",
+      messageId: "one", occurredAt: "2026-12-06T12:00:00Z" };
+    const path = join(dir, "2026-12-06.md");
+    await writeFile(path, "# 手工备注\n");
+    const first = await store.remember({ body: "Invoice REFUND", kind: "daily", source });
+    await store.remember({ body: "Invoice only", kind: "daily", source });
+    await store.remember({ body: "invoice  refund", kind: "daily", source: { ...source, messageId: "two" } });
+    const hits = await store.search("invoice invoice refund");
+    assert.equal(hits.length, 2);
+    assert.equal(hits[0]?.id, first.document.id);
+    assert.equal(hits[0]?.sources.length, 2);
+    await store.remember({ body: "Invoice REFUND", kind: "durable", source });
+    const remaining = await readFile(path, "utf8");
+    assert.match(remaining, /手工备注/);
+    assert.match(remaining, /Invoice only/);
+    assert.doesNotMatch(remaining, /Invoice REFUND/);
+    assert.equal((await store.search("")).length, 2);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

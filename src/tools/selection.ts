@@ -1,14 +1,15 @@
+/** 提供跨渠道单选交互，等待时限受当前消息的剩余时间约束。 */
+import type { MessageSource } from "../channels/channel.js";
 import { Type } from "typebox";
 import type { AgentTurnRequest } from "../agent/runtime.js";
 import type { SelectionCard, SelectionRequests } from "../interaction/selection.js";
-import type { MemorySource } from "../memory/store.js";
-import { toolResult } from "./result.js";
-import { defineTool } from "./types.js";
+import { defineTool, toolResult } from "./tool.js";
 
+/** 校验候选项，预留最终回复时间并委托渠道投递卡片。 */
 export function createSelectionTool(
   requests: SelectionRequests,
   current: () => AgentTurnRequest,
-  publish: (source: MemorySource, card: SelectionCard) => Promise<unknown>,
+  publish: (source: MessageSource, card: SelectionCard) => Promise<unknown>,
 ) {
   return defineTool({
     name: "request_selection",
@@ -21,6 +22,7 @@ export function createSelectionTool(
         value: Type.String({ minLength: 1, maxLength: 200 }),
       }, { additionalProperties: false }), { minItems: 2, maxItems: 6 }),
     }, { additionalProperties: false }),
+    /** 给最终回复预留时间，在回合取消时同步结束等待。 */
     async execute(_id, { question, options }) {
       const request = current();
       if (Date.now() + 10_000 >= (request.deadlineAt ?? Infinity)) {

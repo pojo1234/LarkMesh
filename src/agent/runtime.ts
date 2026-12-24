@@ -1,9 +1,10 @@
-import type { ChannelPlatform } from "../conversation/channel.js";
-import type { MemorySource } from "../memory/store.js";
+/** 定义会话服务和调度器调用模型的契约，隔离具体 SDK 类型。 */
+import type { MessageSource } from "../channels/channel.js";
 
 export interface AgentTurn {
   sessionFile?: string;
-  sessionId: string;
+  /** 只有创建或恢复了模型会话的回合才返回绑定信息。 */
+  sessionId?: string;
   text: string;
   shouldReply?: boolean;
 }
@@ -16,15 +17,17 @@ export interface IncomingFile {
 
 export interface AgentTurnRequest {
   scopeId: string;
-  channelPlatform: ChannelPlatform;
   sessionFile?: string;
   prompt: string;
   attachments?: IncomingFile[];
-  source: MemorySource;
+  source: MessageSource;
   history?: ConversationHistoryReader;
-  allowScheduling?: boolean;
+  /** 定时回合由调度器统一投递，关闭主动发送和交互工具。 */
+  scheduled?: boolean;
   deadlineAt?: number;
   signal?: AbortSignal;
+  /** 消息排队或执行期间，原渠道连接是否仍有效。 */
+  isCurrent?: () => boolean;
   onToolFinished?: (name: string, failed: boolean, durationMs?: number) => void;
   onProgress?: (text: string) => void;
 }
@@ -36,12 +39,12 @@ export interface ExternalContextEntry {
   details?: unknown;
 }
 
-export interface ConversationHistoryRequest {
+interface ConversationHistoryRequest {
   limit: number;
   pageToken?: string;
 }
 
-export interface ConversationHistoryPage {
+interface ConversationHistoryPage {
   messages: Array<{
     messageId: string;
     sender: string;
@@ -58,16 +61,21 @@ export type ConversationHistoryReader = (
 ) => Promise<ConversationHistoryPage>;
 
 export interface AgentRuntime {
-  /** 执行一个可持久化的文本回合；同 scope 的并发追问由具体实现负责归并。 */
+  /** 只有运行中的会话可接收追问，无法合并时返回 undefined 交给会话队列。 */
+  trySteer?(request: AgentTurnRequest): Promise<AgentTurn> | undefined;
+  /** 执行一个可持久化的回合。 */
   run(request: AgentTurnRequest): Promise<AgentTurn>;
   /** 向已有逻辑会话追加外部结果，不触发新的模型回合。 */
   appendExternalContext?(entry: ExternalContextEntry): Promise<void>;
 }
 
+/** 模型未启用时提供统一的配置提示。 */
 export class DisabledAgent implements AgentRuntime {
+  /** 保留助手名称供未启用模型时的提示使用。 */
   constructor(private readonly agentName = "LarkMesh") {}
 
+  /** 返回提示，不创建模型会话。 */
   async run(): Promise<AgentTurn> {
-    return { sessionId: "disabled", text: `${this.agentName} 的模型尚未配置，请在 Runtime 中配置 PI_* 环境变量并启用 PI_ENABLED。` };
+    return { text: `${this.agentName} 的模型尚未配置，请在 Runtime 中配置 PI_* 环境变量并启用 PI_ENABLED。` };
   }
 }

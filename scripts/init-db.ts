@@ -1,10 +1,11 @@
+/** 在空数据库中按文件名顺序应用建表脚本，已初始化的实例不会重复执行。 */
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../src/config.js";
+import { loadDatabaseConfig } from "../src/config.js";
 import { createDatabase } from "../src/database.js";
 
 // 只初始化空 schema，避免重复执行或在已有部署上误应用全部建表脚本。
-const config = loadConfig();
+const config = loadDatabaseConfig();
 const pool = createDatabase(config.databaseUrl, config.databaseSslMode);
 const client = await pool.connect();
 try {

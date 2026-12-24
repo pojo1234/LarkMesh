@@ -1,42 +1,38 @@
-import type { ChannelPlatform } from "../conversation/channel.js";
+/** 管理共享 Markdown 记忆的写入、查重、晋升和检索。 */
+import { scopeKind, type MessageSource } from "../channels/channel.js";
 import { randomUUID } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { atomicWrite } from "../storage.js";
+import { atomicWrite, readText, WriteQueue } from "../storage.js";
 
-export type MemoryKind = "daily" | "durable";
+type MemoryKind = "daily" | "durable";
 
-export interface MemorySource {
-  platform: ChannelPlatform;
-  messageId: string;
-  chatId: string;
-  chatType: string;
-  scope: string;
-  senderOpenId?: string;
-  rootId?: string;
-  threadId?: string;
-  occurredAt?: string;
-}
-
-export interface MemoryDocument {
+interface MemoryDocument {
   id: string;
   title: string;
   kind: MemoryKind;
   status: "active" | "superseded";
   createdAt: string;
   updatedAt: string;
-  sources: MemorySource[];
+  sources: MessageSource[];
   body: string;
 }
 
-export interface RememberInput {
+/** 提示词与搜索工具共享来源摘要，不暴露具体群和用户标识。 */
+export function formatMemory(document: MemoryDocument): string {
+  const latest = document.sources.at(-1);
+  const sourceType = latest ? scopeKind(latest.scope) : "unknown";
+  return `[${document.id}] ${document.body}\n类型: ${document.kind}; 记录时间: ${document.updatedAt}; 来源: ${sourceType}`;
+}
+
+interface RememberInput {
   title?: string;
   body: string;
   kind: MemoryKind;
-  source: MemorySource;
+  source: MessageSource;
 }
 
-export interface RememberResult {
+interface RememberResult {
   created: boolean;
   document: MemoryDocument;
 }
@@ -50,15 +46,18 @@ interface StoredMemory {
 
 const ENTRY_PATTERN = /<!-- larkmesh-memory\n([\s\S]*?)\n-->\n## [^\n]*\n\n([\s\S]*?)\n<!-- \/larkmesh-memory -->/g;
 
+/** 将英文标识与中文双字片段切分为检索词集合。 */
 const grams = (text: string): Set<string> => {
-  const normalized = text.toLowerCase().replace(/\s+/g, " ").trim();
+  const normalized = normalizedBody(text);
   const tokens = normalized.match(/[a-z0-9_-]{2,}|[\u3400-\u9fff]{2}/g) ?? [];
   return new Set(tokens);
 };
 
+/** 统一大小写和连续空白，用于正文去重。 */
 const normalizedBody = (value: string): string => value.toLowerCase().replace(/\s+/g, " ").trim();
 const SENSITIVE_VALUE = /(?:api[_ -]?key|access[_ -]?token|password|secret|密码|验证码)\s*[:=：]\s*["']?[a-z0-9_./+\-=]{4,}/i;
 
+/** 按上海时区确定每日记忆的文件日期。 */
 const dayInShanghai = (value?: string): string => {
   const timestamp = value && /^\d+$/.test(value) ? Number(value) : Date.parse(value ?? "");
   const date = Number.isFinite(timestamp) ? new Date(timestamp) : new Date();
@@ -70,15 +69,7 @@ const dayInShanghai = (value?: string): string => {
   }).format(date);
 };
 
-const readText = async (path: string): Promise<string | undefined> => {
-  try {
-    return await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
-
+/** 将来源元数据和正文序列化为可独立替换的 Markdown 片段。 */
 const block = (document: MemoryDocument): string => {
   const { body: _body, ...metadata } = document;
   return [
@@ -94,13 +85,21 @@ const block = (document: MemoryDocument): string => {
 
 /** 以 Markdown 为存储介质管理共享业务记忆，同时保留机器可解析的来源元数据。 */
 export class MemoryStore {
+  /** 区分每日记忆目录和可单独指定的长期记忆文件。 */
   constructor(
     private readonly dailyDir: string,
-    private readonly durablePath = join(dailyDir, "MEMORY.md"),
+    private readonly durablePath: string,
   ) {}
 
+  private readonly writes = new WriteQueue();
+
+  /** 每日记忆可能晋升为长期记忆，两者的查重和写入必须一起排队。 */
+  remember(input: RememberInput): Promise<RememberResult> {
+    return this.writes.run(this.durablePath, () => this.save(input));
+  }
+
   /** 校验并写入记忆；相同正文合并来源，daily 可晋升为 durable。 */
-  async remember(input: RememberInput): Promise<RememberResult> {
+  private async save(input: RememberInput): Promise<RememberResult> {
     const body = input.body.trim();
     if (!body) throw new Error("记忆内容不能为空");
     if (body.length > 8_000) throw new Error("单条记忆不能超过 8000 字符");
@@ -109,20 +108,22 @@ export class MemoryStore {
     }
     if (SENSITIVE_VALUE.test(body)) throw new Error("记忆内容疑似包含凭据或验证码");
 
-    const existing = (await this.readAll()).find(
-      ({ document }) => document.status === "active" && normalizedBody(document.body) === normalizedBody(body),
+    const normalized = normalizedBody(body);
+    const existing = (await this.readActive()).find(
+      ({ document }) => normalizedBody(document.body) === normalized,
     );
     if (existing) {
-      if (!existing.document.sources.some((source) => source.messageId === input.source.messageId)) {
+      if (!existing.document.sources.some((source) =>
+        source.platform === input.source.platform && source.scope === input.source.scope && source.messageId === input.source.messageId)) {
         existing.document.sources.push(input.source);
       }
       existing.document.updatedAt = new Date().toISOString();
       if (input.kind === "durable" && existing.document.kind === "daily") {
         existing.document.kind = "durable";
-        await this.remove(existing);
+        await this.updateBlock(existing);
         await this.append(existing.document, input.source.occurredAt);
       } else {
-        await this.replace(existing);
+        await this.updateBlock(existing, block(existing.document));
       }
       return { created: false, document: existing.document };
     }
@@ -144,25 +145,17 @@ export class MemoryStore {
 
   /** 使用轻量关键词命中和更新时间排序检索记忆，避免 MVP 阶段引入向量数据库。 */
   async search(query: string, limit = 8): Promise<MemoryDocument[]> {
-    const documents = (await this.readAll())
-      .map(({ document }) => document)
-      .filter((document) => document.status === "active");
-    const terms = grams(query);
-    return documents
-      .map((document) => ({
-        document,
-        score: [...terms].reduce(
-          (sum, term) => sum + (`${document.title}\n${document.body}`.toLowerCase().includes(term) ? 1 : 0),
-          0,
-        ),
-      }))
-      .filter(({ score }) => score > 0 || !query.trim())
-      .sort(
-        (left, right) => right.score - left.score
-          || right.document.updatedAt.localeCompare(left.document.updatedAt),
-      )
-      .slice(0, limit)
-      .map(({ document }) => document);
+    const terms = [...grams(query)];
+    const listAll = !query.trim();
+    if (!listAll && !terms.length) return [];
+    const hits = [];
+    for (const { document } of await this.readActive()) {
+      const text = listAll ? "" : `${document.title}\n${document.body}`.toLowerCase();
+      const score = terms.reduce((sum, term) => sum + Number(text.includes(term)), 0);
+      if (listAll || score) hits.push({ document, score });
+    }
+    return hits.sort((a, b) => b.score - a.score || b.document.updatedAt.localeCompare(a.document.updatedAt))
+      .slice(0, limit).map(({ document }) => document);
   }
 
   /** durable 写入 MEMORY.md，daily 按上海时区写入当日文件。 */
@@ -180,36 +173,27 @@ export class MemoryStore {
     await atomicWrite(path, contents);
   }
 
-  /** 原位替换机器标记块，保留用户手工维护的其他 Markdown 内容。 */
-  private async replace(stored: StoredMemory): Promise<void> {
-    if (stored.start === undefined || stored.end === undefined) return;
-    const contents = await readText(stored.path);
-    if (contents === undefined) throw new Error(`记忆文件不存在: ${stored.path}`);
-    await atomicWrite(
-      stored.path,
-      `${contents.slice(0, stored.start)}${block(stored.document)}${contents.slice(stored.end)}`,
-    );
+  /** 仅改动目标 Markdown 块。晋升为长期记忆时移除原块，并收拢两侧空行。 */
+  private async updateBlock({ path, start, end }: StoredMemory, replacement?: string): Promise<void> {
+    if (start === undefined || end === undefined) return;
+    const contents = await readText(path);
+    if (contents === undefined) throw new Error(`记忆文件不存在: ${path}`);
+    const before = contents.slice(0, start);
+    const after = contents.slice(end);
+    await atomicWrite(path, replacement === undefined
+      ? `${before.trimEnd()}\n${after.trimStart()}`
+      : before + replacement + after);
   }
 
-  /** 从原文件移除旧块，用于 daily 晋升为 durable 时避免重复记忆。 */
-  private async remove(stored: StoredMemory): Promise<void> {
-    if (stored.start === undefined || stored.end === undefined) return;
-    const contents = await readText(stored.path);
-    if (contents === undefined) throw new Error(`记忆文件不存在: ${stored.path}`);
-    await atomicWrite(
-      stored.path,
-      `${contents.slice(0, stored.start).trimEnd()}\n${contents.slice(stored.end).trimStart()}`,
-    );
-  }
-
-  /** 汇总长期文件和所有每日文件中的可解析记忆。 */
-  private async readAll(): Promise<StoredMemory[]> {
-    const dailyFiles = (await readdir(this.dailyDir))
-      .filter((name) => name.endsWith(".md"))
-      .map((name) => join(this.dailyDir, name));
-    const files = [...new Set([this.durablePath, ...dailyFiles])];
+  /** 查重和检索共用有效记忆，保留已失效的历史块供原文件存档。 */
+  private async readActive(): Promise<StoredMemory[]> {
+    const files = [this.durablePath];
+    for (const name of await readdir(this.dailyDir)) {
+      const path = join(this.dailyDir, name);
+      if (name.endsWith(".md") && path !== this.durablePath) files.push(path);
+    }
     const memories = await Promise.all(files.map((path) => this.readFile(path)));
-    return memories.flat();
+    return memories.flat().filter(({ document }) => document.status === "active");
   }
 
   /** 解析当前块格式，并兼容早期单条 frontmatter 记忆文件。 */

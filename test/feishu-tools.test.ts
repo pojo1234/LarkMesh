@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFeishuTools } from "../src/tools/feishu/index.js";
-import type { FeishuGateway } from "../src/feishu/client.js";
+import { createFeishuTools } from "../src/channels/feishu/tools/index.js";
+import type { FeishuGateway } from "../src/channels/feishu/client.js";
 
 const execute = async (service: ReturnType<typeof createFeishuTools>, params: unknown) => {
   const tool = service.find((item) => item.name === "feishu_im");
@@ -23,7 +23,7 @@ test("uses only the injected bot gateway to resolve and send Feishu messages", a
       sends.push({ receiveIdType, receiveId, message });
       return { messageId: "om_sent", messageIds: ["om_sent"] };
     },
-  });
+  }, process.cwd(), true);
 
   const found = await execute(service, { action: "search_user", query: "阿顿" });
   assert.equal(found.details.users[0].openId, "ou_target");
@@ -46,7 +46,7 @@ test("reply messages include thread routing and a stable per-call idempotency ke
   const gateway = {
     async requestBot(...args: unknown[]) { calls.push(args); return { message_id: "om_reply" }; },
   } as unknown as FeishuGateway;
-  const service = createFeishuTools(gateway);
+  const service = createFeishuTools(gateway, process.cwd(), true);
   assert.deepEqual(service.map((tool) => tool.name), ["feishu_im", "feishu_content", "feishu_base", "feishu_sheets"]);
   const params = { action: "reply_message", messageId: "om_source", text: "回复内容", inThread: true };
   await execute(service, params);
@@ -61,7 +61,7 @@ test("reply messages include thread routing and a stable per-call idempotency ke
 test("bot send failures propagate instead of returning a successful delivery", async () => {
   const service = createFeishuTools({
     async sendTo() { throw new Error("Bot has NO availability to this user"); },
-  } as unknown as FeishuGateway);
+  } as unknown as FeishuGateway, process.cwd(), true);
   await assert.rejects(execute(service, {
     action: "send_message", receiveIdType: "open_id", receiveId: "ou_target", text: "测试",
   }), /NO availability/);
@@ -72,9 +72,24 @@ test("incomplete name searches do not claim that the user is invisible or absent
     async searchUsers() {
       return { users: [], totalMatches: 0, scannedUsers: 1, complete: false, truncated: false, warnings: ["部门读取失败"] };
     },
-  } as unknown as FeishuGateway);
+  } as unknown as FeishuGateway, process.cwd(), true);
   const result = await execute(service, { action: "search_user", query: "陆云杰" });
   assert.equal(result.details.complete, false);
   assert.match(result.content[0].text, /未完整覆盖/);
   assert.doesNotMatch(result.content[0].text, /机器人可见范围内没有匹配用户/);
+});
+
+test("飞书定时回合保留查询能力，禁止通过消息工具二次投递", async () => {
+  const calls: string[] = [];
+  const tools = createFeishuTools({
+    async requestBot(method: string) { calls.push(method); return {}; },
+  } as unknown as FeishuGateway, process.cwd(), false);
+  const schema = JSON.stringify(tools.find((tool) => tool.name === "feishu_im")?.parameters);
+  assert.match(schema, /search_chats/);
+  await execute(tools, { action: "search_chats", query: "测试" });
+  for (const action of ["send_message", "reply_message", "send_file"]) {
+    assert.ok(!schema.includes(action));
+    await assert.rejects(execute(tools, { action }), /禁止主动发送/);
+  }
+  assert.deepEqual(calls, ["GET"]);
 });
