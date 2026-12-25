@@ -127,7 +127,7 @@ function startChannel(gateway: FeishuGateway | DingtalkGateway | WecomGateway, c
   const service = new MessageService(agent, gateway, {
     memory, conversations, scheduled: scheduledStore, events, access, isCurrent: current,
     recordActivity, transcription: config.transcription,
-  }, config.agentName, (scope) => selections.isWaiting(platform, scope));
+  }, config.agentName, selections);
   return gateway.start({
     onMessage: async (message) => { if (current()) await handleIncoming(() => service.handle(message)); },
     onWelcome: async (event) => { if (current()) await handleIncoming(() => service.handleWelcome(event)); },

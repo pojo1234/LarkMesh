@@ -10,11 +10,12 @@ export function createSelectionTool(
   requests: SelectionRequests,
   current: () => AgentTurnRequest,
   publish: (source: MessageSource, card: SelectionCard) => Promise<unknown>,
+  finish?: (cardId: string, selected: boolean) => Promise<void>,
 ) {
   return defineTool({
     name: "request_selection",
     label: "请用户选择",
-    description: "当存在多个真实候选项且必须由提问者决定时，发送单选卡片并等待点击。只有 status 为 selected 时才使用 selection.value。超时或取消后应告知用户，不要代选或重复发卡。",
+    description: "当存在多个真实候选项且必须由提问者决定时，发送单选卡片并等待选择。只有 status 为 selected 时才使用 selection.value。超时或取消时告知用户，不要代选或在同一请求中重复发卡。用户重新明确请求时可以发新卡。",
     parameters: Type.Object({
       question: Type.String({ minLength: 1, maxLength: 80 }),
       options: Type.Array(Type.Object({
@@ -29,11 +30,20 @@ export function createSelectionTool(
         return toolResult({ status: "expired" });
       }
       const timeout = Math.min(60_000, (request.deadlineAt ?? Infinity) - Date.now() - 5000);
-      return toolResult(await requests.request(
+      let cardId: string | undefined;
+      const result = await requests.request(
         request.source, question, options, timeout,
-        (card) => publish(request.source, card),
+        (card) => {
+          cardId = card.id;
+          return publish(request.source, card);
+        },
         request.signal,
-      ));
+      );
+      if (cardId && finish && result.status !== "cancelled") {
+        try { await finish(cardId, result.status === "selected"); }
+        catch { console.warn("单选卡片未能更新"); }
+      }
+      return toolResult(result);
     },
   });
 }

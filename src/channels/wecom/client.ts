@@ -132,7 +132,7 @@ export class WecomGateway implements Channel, ToolChannel {
         card_type: TemplateCardType.TextNotice,
         task_id: taskId,
         main_title: { title: "已收到选择" },
-        card_action: { type: 0 },
+        card_action: { type: 1, url: "https://work.weixin.qq.com/" },
       }).catch((error) => console.warn("wecom_selection_card_update_failed", error));
     });
 

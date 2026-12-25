@@ -123,10 +123,13 @@ FEISHU_APP_SECRET=<应用 Secret>
 | 读取聊天附件、回传图片或文件 | 下载使用企业内机器人发送消息权限 `qyapi_robot_sendmsg`。回传还需核对「上传媒体文件」接口在当前应用下的授权状态 |
 | AI 卡片进度与会话内单选 | 在权限管理中按「AI 卡片创建并投放」「AI 卡片更新」核对 A2UI 接口权限。通过 Stream 接收卡片回调，并启用 `DINGTALK_CARDS_ENABLED=true` |
 | 通讯录部门、成员与员工详情 | 通讯录部门信息读权限 `qyapi_get_department_list`、通讯录部门成员读权限 `qyapi_get_department_member`，并将目标部门纳入应用通讯录授权范围。可按部门列成员或按员工 User ID 查询 |
+| 普通文档正文 | 企业存储文件读权限 `Storage.File.Read`。提问者需有文档查看权限，回调缺少 Union ID 时还需允许查询员工详情 |
 | 普通在线表格 | 在线表格读取权限 `Document.Workbook.Read`，以及查询操作员工详情所需的通讯录读取权限 |
 | AI 表格 | AI 表格应用读权限 `Notable.Base.Read.All`，并核对数据表、字段和记录读取接口的权限要求。同样需要查询操作员工详情所需的通讯录读取权限 |
 
 表格查询使用提问者的 Union ID，定时任务使用创建者的 Union ID。对应员工也必须拥有目标表格的读取权限。通讯录报错时，先核对接口权限和数据范围，再用一个已授权的部门验证。 [钉钉机器人接口](https://dingtalk.apifox.cn/doc-3549982) · [机器人附件下载权限](https://dingtalk.apifox.cn/api-140599627) · [通讯录权限说明](https://dingtalk.apifox.cn/doc-392380) · [AI 卡片说明](https://open.dingtalk.com/document/development/ai-card-template)
+
+钉钉使用 `dingtalk-stream` 接收事件，通过 `@alicloud/dingtalk` 调用新版 OpenAPI。旧版通讯录和媒体上传共用 SDK 获取的应用令牌。机器人没有启用群历史查询，群里提问时建议引用原文件并 @ 机器人。若引用未带下载凭证，可单聊发送原件。
 
 ## 聊天附件和回复进度
 

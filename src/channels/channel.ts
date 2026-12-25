@@ -139,6 +139,8 @@ export interface Channel {
   downloadAttachment?(messageId: string, key: string): Promise<{ data: Buffer; filename?: string }>;
   downloadImage?(messageId: string, imageKey: string): Promise<DownloadedImage>;
   finalizeReplyCard?(cardId: string, text: string): Promise<void>;
+  /** 判断最终正文能否在客户端卡片中完整显示。 */
+  fitsReplyCard?(text: string): boolean;
   updateReplyCard?(messageId: string, text: string, cardId?: string, inThread?: boolean): Promise<string>;
   updateProgress?(messageId: string, text: string): Promise<void>;
 }

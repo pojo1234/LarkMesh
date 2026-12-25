@@ -196,7 +196,24 @@ export class PiAgent implements AgentRuntime {
       signal?.addEventListener("abort", abort, { once: true });
       const answers: string[] = [];
       const toolStarts = new Map<string, number>();
+      let previous = "";
+      let repeats = 0;
+      let loopStopped = false;
       unsubscribe = session.subscribe((event) => {
+        // 按模型轮次比较整批调用，避免将同一批并行操作误判为多轮循环。
+        if (event.type === "turn_end" && event.message.role === "assistant") {
+          const calls = event.message.content.filter((part) => part.type === "toolCall");
+          const guarded = calls.length && (calls.every(({ name }) =>
+            ["scheduled_task", "scheduled_result", "send_attachment"].includes(name))
+            || event.toolResults.every((result) => result.isError));
+          const signature = guarded ? JSON.stringify(calls.map(({ name, arguments: args }) => [name, args])) : "";
+          repeats = signature && previous === signature ? repeats + 1 : 1;
+          previous = signature;
+          if (repeats >= 3) {
+            loopStopped = true;
+            abort();
+          }
+        }
         if (event.type === "tool_execution_start") {
           toolStarts.set(event.toolCallId, Date.now());
           onProgress?.(`正在调用工具：${event.toolName}`);
@@ -213,6 +230,10 @@ export class PiAgent implements AgentRuntime {
         else if (answers.at(-1) !== text) answers.push(text);
       });
       await session.prompt(prompt, { expandPromptTemplates: true, source: "rpc" });
+      if (loopStopped) return {
+        sessionId: session.sessionId, sessionFile: session.sessionFile,
+        text: "检测到工具重复调用，已停止本轮处理。已完成的操作不会撤销，定时任务可用 /tasks 核对。",
+      };
       // steer 可能让 Pi 产生多段 assistant 消息；全部保留，保证原问题和追问不会丢失。
       const text = answers.join("\n\n").trim() || session.getLastAssistantText()?.trim();
       if (!text) throw new Error("模型没有返回文本");

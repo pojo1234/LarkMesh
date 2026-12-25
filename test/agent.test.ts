@@ -127,3 +127,35 @@ test("临时 PDF 会话按协议追加文件，异常时也释放资源", async 
     assert.equal(disposed, true);
   }
 });
+
+test("定时任务连续三轮重复 list 会中止，调用 ID 和同批重复不影响判断", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-agent-loop-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agent = new PiAgent({
+    enabled: true, provider: "test", modelId: "test", baseUrl: "http://localhost",
+    api: "openai-responses", apiKey: "test", thinkingLevel: "off", vision: false,
+  }, await initDataPaths(root), root, conversationStore(), () => [], "test");
+  let emit!: (event: AgentSessionEvent) => void;
+  let stopped = false;
+  const session = {
+    sessionId: "session",
+    subscribe(listener: typeof emit) { emit = listener; return () => {}; },
+    async prompt() {
+      for (let i = 0; i < 3; i++) {
+        assert.equal(stopped, false);
+        const content = [1, 2].map((n) => ({
+          type: "toolCall", id: i + "-" + n, name: "scheduled_task", arguments: { action: "list" },
+        }));
+        emit({ type: "turn_end", message: { role: "assistant", content }, toolResults: [] } as unknown as AgentSessionEvent);
+      }
+    },
+    async abort() { stopped = true; },
+    dispose() {},
+  };
+  Object.assign(agent, { createTurnSession: async () => session });
+  const answer = await agent.run({ scopeId: "g", prompt: "列出任务", source: {
+    platform: "wecom", messageId: "msg", chatId: "group", chatType: "group", scope: "g",
+  } });
+  assert.ok(stopped);
+  assert.match(answer.text, /重复调用/);
+});

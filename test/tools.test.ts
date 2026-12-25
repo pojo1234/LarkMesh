@@ -51,7 +51,7 @@ test("assembles tools by turn capability and reads the latest steer source", asy
     await writeFile(join(paths.workspaces, "report.txt"), "parent");
     await writeFile(join(workspace, "report.txt"), "current");
     const attachment = factory(() => current, workspace).find((tool) => tool.name === "send_attachment")!;
-    await attachment.execute("send", { path: "report.txt", kind: "file" });
+    await Promise.all(["report.txt", "./report.txt"].map((path) => attachment.execute("send", { path, kind: "file" })));
     await assert.rejects(attachment.execute("send", { path: "../report.txt", kind: "file" }), /超出/);
     assert.deepEqual(sent, ["current"]);
     const pdf = factory(() => current, root, { root }).find((tool) => tool.name === "read_pdf");

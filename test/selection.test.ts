@@ -58,3 +58,39 @@ test("expiry, cancellation and delivery errors release the pending selection", a
   assert.deepEqual(await selections.request(request.source, "选择项目", options, 1000, publish), { status: "cancelled" });
   assert.equal(token, "");
 });
+
+test("文字选择只允许同渠道、同会话原提问人按完整名称选择一次", async () => {
+  const selections = new SelectionRequests();
+  const source = { ...request.source, platform: "dingtalk" as const };
+  const result = selections.request(source, "选择", options, 1000, async () => {});
+  assert.equal(selections.selectLabel({ ...source, platform: "wecom" }, "项目 A"), "unavailable");
+  assert.equal(selections.selectLabel({ ...source, scope: "other" }, "项目 A"), "unavailable");
+  assert.equal(selections.selectLabel({ ...source, senderOpenId: "other" }, "项目 A"), "forbidden");
+  assert.equal(selections.selectLabel(source, "项目"), "invalid");
+  assert.equal(selections.selectLabel(source, " 项目 B"), "selected");
+  assert.equal(selections.selectLabel(source, "项目 A"), "unavailable");
+  assert.deepEqual(await result, { status: "selected", selection: options[1] });
+});
+
+test("钉钉按桌面回调结构选中服务端选项，并仅结束一张原卡", async () => {
+  const { parseDingtalkSelection } = await import("../src/channels/dingtalk/cards.js");
+  const selections = new SelectionRequests();
+  const source = { ...request.source, platform: "dingtalk" as const };
+  const settled: [string, boolean][] = [];
+  let published: SelectionCard | undefined;
+  const tool = createSelectionTool(selections, () => ({ ...request, source }), async (_, card) => {
+    published = card;
+  }, async (id, selected) => { settled.push([id, selected]); });
+  const pending = tool.execute("call", { question: "选择", options });
+  await Promise.resolve();
+  assert.ok(published);
+  const payload = JSON.stringify({ a2uiEvent: { action: {
+    name: "larkmesh_selection", context: { actionId: "lmsel:" + published.options[1]!.token },
+  } } });
+  const event = parseDingtalkSelection({ outTrackId: published.id, userId: "owner", content: payload, value: payload });
+  assert.ok(event);
+  assert.equal(selections.select({ platform: "dingtalk", ...event }), "selected");
+  assert.equal(selections.select({ platform: "dingtalk", ...event }), "unavailable");
+  assert.deepEqual((await pending).details, { status: "selected", selection: options[1] });
+  assert.deepEqual(settled, [[published.id, true]]);
+});

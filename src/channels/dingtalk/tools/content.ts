@@ -2,7 +2,7 @@
 import type { MessageSource } from "../../channel.js";
 import { Type } from "typebox";
 import { defineTool } from "../../../tools/tool.js";
-import { createReader, type Gateway, id, segment } from "./reader.js";
+import { createReader, type Gateway, id } from "./reader.js";
 
 /** 以当前消息发送者为操作人读取文档资源。 */
 export function createDingtalkContentTool(gateway: Gateway, source: () => MessageSource) {
@@ -19,13 +19,8 @@ export function createDingtalkContentTool(gateway: Gateway, source: () => Messag
     }, { additionalProperties: false }),
     /** 保留调用者指定的文档块范围。 */
     async execute(_id, { docKey, startIndex, endIndex }) {
-      const query: Record<string, string> = {};
-      if (startIndex !== undefined) query.startIndex = String(startIndex);
-      if (endIndex !== undefined) {
-        if (endIndex < (startIndex ?? 0)) throw new Error("结束索引不能小于起始索引");
-        query.endIndex = String(endIndex);
-      }
-      return read(`/v1.0/doc/suites/documents/${segment(docKey)}/blocks`, {}, "GET", query);
+      if (endIndex !== undefined && endIndex < (startIndex ?? 0)) throw new Error("结束索引不能小于起始索引");
+      return read((api, operator) => api.blocks(operator, docKey, startIndex, endIndex));
     },
   });
 }

@@ -39,6 +39,17 @@ export class SelectionRequests {
     return [...this.pending.values()].some((entry) => entry.source.platform === platform && entry.source.scope === scope);
   }
 
+  /** 客户端按钮不可用时，只允许原提问者在同一会话按完整且唯一的选项名回答。 */
+  selectLabel(source: MessageSource, label: string) {
+    const entry = [...this.pending.values()].find(({ source: origin }) =>
+      origin.platform === source.platform && origin.scope === source.scope);
+    if (!entry || !source.senderOpenId) return "unavailable";
+    if (entry.source.senderOpenId !== source.senderOpenId) return "forbidden";
+    const matches = [...entry.options].filter(([, option]) => option.label.trim() === label.trim());
+    if (matches.length !== 1) return "invalid";
+    return this.select({ platform: source.platform, userId: source.senderOpenId, token: matches[0]![0] });
+  }
+
   /** 渠道停用时结束该渠道的所有等待，释放模型回合。 */
   cancelChannel(platform: ChannelPlatform): void {
     for (const entry of this.pending.values()) {

@@ -8,7 +8,7 @@ import { botScopeKind } from "../src/channels/channel.js";
 import { conversationStore, scheduledStore } from "./support/stores.js";
 import { PiAgent } from "../src/agent/pi.js";
 import type { AgentRuntime, AgentTurnRequest, ExternalContextEntry } from "../src/agent/runtime.js";
-import { scheduledTools } from "../src/tools/scheduled.js";
+import { scheduledCommand, scheduledTools } from "../src/tools/scheduled.js";
 import { ScheduledTaskRunner, ScheduledTaskScheduler } from "../src/scheduled/scheduler.js";
 import { initialNextRun } from "../src/scheduled/schedule.js";
 import { ScheduledJobService } from "../src/scheduled/service.js";
@@ -308,4 +308,47 @@ test("定时任务变更共用参数约束，拒绝未知动作、缺少任务 I
     assert.ok(!Value.Check(schema, { action, jobId: "job", extra: 1 }));
   }
   assert.ok(!Value.Check(schema, { action: "unknown", jobId: "job" }));
+});
+
+test("同条消息并发创建和立即执行只写一次，新消息和不同计划独立执行", async () => {
+  const store = scheduledStore();
+  const jobs = new ScheduledJobService(store);
+  const current = { platform: "wecom" as const, messageId: "m1", chatId: "c", chatType: "group", scope: "g", senderOpenId: "u" };
+  const tool = scheduledTools(jobs, () => current)[0]!;
+  const params = { action: "create", name: "提醒", instruction: "提醒一次", schedule: { kind: "after", delaySeconds: 40 } };
+  const [first, second] = await Promise.all([
+    tool.execute("1", params),
+    tool.execute("2", { ...params, schedule: '{"delaySeconds":40,"kind":"after"}' }),
+  ]);
+  assert.deepEqual(first.details, second.details);
+  assert.equal((await jobs.list(current)).length, 1);
+  await assert.rejects(tool.execute("3", { ...params, instruction: "其他内容" }), /未追加/);
+  const run = { action: "run_now", jobId: (await jobs.list(current))[0]!.id };
+  const mutate = jobs.mutate.bind(jobs);
+  let count = 0;
+  jobs.mutate = (...args) => { count++; return mutate(...args); };
+  await Promise.all([tool.execute("4", run), tool.execute("5", run)]);
+  assert.equal(count, 1);
+  await tool.execute("6", { ...params, schedule: { kind: "after", delaySeconds: 80 } });
+  current.messageId = "m2";
+  await tool.execute("7", params);
+  assert.equal((await jobs.list(current)).length, 3);
+});
+
+test("定时命令限定会话和创建者，拒绝模糊名称，允许按 ID 操作重名任务", async () => {
+  const jobs = new ScheduledJobService(scheduledStore());
+  const source = { platform: "wecom" as const, messageId: "m", chatId: "g", scope: "g", chatType: "group", senderOpenId: "a" };
+  const params = { name: "巡检", instruction: "检查", schedule: { kind: "after" as const, delaySeconds: 300 } };
+  const job = await jobs.create(params, source);
+  const run = (command: string) => scheduledCommand(jobs, source, "/tasks " + command);
+  assert.match(await run("list"), /巡检/);
+  assert.match(await run("pause 巡检"), /已暂停/);
+  assert.match(await run("resume 巡检"), /已恢复/);
+  assert.match(await run("run_now 巡检"), /已安排/);
+  assert.match(await scheduledCommand(jobs, { ...source, senderOpenId: "b" }, "/tasks delete 巡检"), /自己/);
+  assert.match(await scheduledCommand(jobs, { ...source, scope: "b" }, "/tasks delete " + job.id), /没有匹配/);
+  await jobs.create(params, source);
+  assert.match(await run("delete 巡检"), /重复/);
+  assert.match(await run("delete " + job.id), /已删除/);
+  assert.equal((await jobs.list(source)).length, 1);
 });

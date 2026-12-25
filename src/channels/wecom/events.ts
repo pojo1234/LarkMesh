@@ -34,7 +34,7 @@ export function normalizeWecomMessage(body: BaseMessage): IncomingMessage {
     } : undefined,
     addressed: true,
     senderType: "user",
-    text: chattype === "group" ? text.replace(/^@\S+\s+(?=\/)/, "") : text,
+    text: chattype === "group" ? text.replace(/^@\S+\s+/, "") : text,
     createTime: body.create_time ? String(body.create_time) : undefined,
   };
 }

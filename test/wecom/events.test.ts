@@ -61,6 +61,7 @@ describe("normalizeWecomMessage", () => {
     const msg = normalizeWecomMessage(body);
     assert.equal(msg.chatType, "group");
     assert.equal(msg.chatId, "group789");
+    assert.equal(msg.text, "你好");
     assert.equal(msg.addressed, true);
   });
 
@@ -237,4 +238,28 @@ it("企微只订阅一次消息，成功或失败后都释放回复帧，进入�
   } finally {
     gateway.stop();
   }
+});
+
+it("企微仅在有效选择后更新为带有效跳转的无按钮通知", async () => {
+  const gateway = new WecomGateway({ enabled: true, botId: "test", secret: "test" });
+  let click!: (frame: unknown) => void;
+  const updates: unknown[] = [];
+  Object.assign(gateway, { ws: {
+    on(event: string, cb: typeof click) { if (event === "event.template_card_event") click = cb; },
+    connect() {}, disconnect() {},
+    async updateTemplateCard(_frame: unknown, card: unknown) { updates.push(card); },
+  } });
+  gateway.start({
+    onSelection: (user, token) => user === "owner" && token === "test:1" ? "selected" : "forbidden",
+    onMessage: async () => {}, onWelcome: async () => {},
+  });
+  const trigger = (userid: string, task_id: string) => click({ headers: {}, body: {
+    from: { userid }, event: { template_card_event: { event_key: "lmsel:test:1", task_id } },
+  } });
+  trigger("other", "test");
+  trigger("owner", "wrong");
+  trigger("owner", "test");
+  assert.deepEqual(updates, [{ card_type: "text_notice", task_id: "test",
+    main_title: { title: "已收到选择" }, card_action: { type: 1, url: "https://work.weixin.qq.com/" } }]);
+  gateway.stop();
 });

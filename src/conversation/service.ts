@@ -8,6 +8,9 @@ import {
 } from "../channels/channel.js";
 import type { MemoryStore } from "../memory/store.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
+import { ScheduledJobService } from "../scheduled/service.js";
+import { scheduledCommand } from "../tools/scheduled.js";
+import type { SelectionRequests } from "../interaction/selection.js";
 import { stableId } from "../storage.js";
 import { handleClaimedEvent, messageClaimKey, messageClaimType, wecomEnterChatClaimKey, type EventClaimRepository } from "./claims.js";
 import { MessageContext, InputError } from "./context.js";
@@ -36,7 +39,7 @@ export class MessageService {
     private readonly channel: Channel,
     private readonly stores: MessageServices,
     private readonly agentName = "LarkMesh",
-    private readonly isAwaitingSelection?: (scope: string) => boolean,
+    private readonly selections?: SelectionRequests,
   ) {
     this.context = new MessageContext(channel, stores.memory, stores.scheduled, stores.transcription);
   }
@@ -147,10 +150,17 @@ export class MessageService {
     deadlineAt?: number): Promise<OutboundMessage | undefined> {
     const scope = await this.resolveScope(message);
     signal?.throwIfAborted();
-    if (this.isAwaitingSelection?.(scope)) {
-      return { kind: "status", text: "当前会话正在等待卡片选择，请点击卡片上的选项后继续。" };
-    }
     const source = this.messageSource(message, scope);
+    if (/^\/select(?:\s|$)/.test(message.text) && this.selections) {
+      const status = this.selections.selectLabel(source, message.text.slice(7));
+      return { kind: "status", text: {
+        unavailable: "当前没有待选择的卡片。", forbidden: "仅提问者可以选择。",
+        invalid: "请在 /select 后填写唯一的完整选项名称。", selected: "已收到选择。",
+      }[status] };
+    }
+    if (this.selections?.isWaiting(source.platform, scope)) {
+      return { kind: "status", text: "当前会话正在等待卡片选择，请点击卡片上的选项或发送 /select 选项名称。" };
+    }
     if (message.text.startsWith("/")) {
       const command = await this.command(message.text, source, signal);
       if (command) return command;
@@ -195,6 +205,12 @@ export class MessageService {
   /** 本地命令不调用模型。重置与同会话的消息和定时结果按顺序执行。 */
   private async command(text: string, source: MessageSource, signal?: AbortSignal): Promise<OutboundMessage | undefined> {
     if (text === "/help") return { kind: "answer", text: helpText(this.agentName, source.platform) };
+    if (/^\/tasks(?:\s|$)/.test(text)) {
+      signal?.throwIfAborted();
+      if (this.stores.isCurrent?.() === false) throw new Error("渠道连接已变更");
+      const result = await scheduledCommand(new ScheduledJobService(this.stores.scheduled), source, text);
+      return { kind: "status", text: result };
+    }
     if (text === "/new") {
       const { conversations } = this.stores;
       await conversations.sessions.run(source.scope, () => {

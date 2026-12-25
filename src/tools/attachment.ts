@@ -12,7 +12,7 @@ export function createSendAttachmentTool(
   return defineTool({
     name: "send_attachment",
     label: "发送会话附件",
-    description: "把工作区生成的文件或图片发送到当前请求所在会话。",
+    description: "把工作区生成的文件或图片发送到当前会话。path 必须是工作区内相对路径，例如 report.csv。每份文件只调用一次。",
     parameters: Type.Object({
       path: Type.String({ minLength: 1, maxLength: 1000 }),
       kind: Type.Union([Type.Literal("file"), Type.Literal("image")]),

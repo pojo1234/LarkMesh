@@ -8,11 +8,23 @@ import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "./tables.js
 
 /** 消息发送与只读业务工具按执行场景分开装配。 */
 export function createDingtalkTools(gateway: DingtalkGateway, source: () => MessageSource, allowSend: boolean) {
+  // 同一回合的文档和两类表格共享身份查询结果，权限不足时也只查询一次。
+  const operators = new Map<string, Promise<string>>();
+  const reader = {
+    api: gateway.api,
+    resolveOperatorId(staffId: string) {
+      const { messageId } = source();
+      const key = JSON.stringify([messageId, staffId]);
+      const result = operators.get(key) ?? gateway.resolveOperatorId(staffId, messageId);
+      operators.set(key, result);
+      return result;
+    },
+  };
   return [
     createDingtalkDirectoryTool(gateway),
-    createDingtalkContentTool(gateway, source),
-    createDingtalkSheetsTool(gateway, source),
-    createDingtalkAiTableTool(gateway, source),
+    createDingtalkContentTool(reader, source),
+    createDingtalkSheetsTool(reader, source),
+    createDingtalkAiTableTool(reader, source),
     ...(allowSend ? [createDingtalkImTool(gateway, source)] : []),
   ];
 }

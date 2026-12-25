@@ -36,6 +36,8 @@ export interface ToolChannel {
   createTools(context: ChannelToolContext): ToolDefinition[];
   sendFile(source: MessageSource, kind: "file" | "image", name: string, data: Buffer): Promise<unknown>;
   sendSelection?(source: MessageSource, card: SelectionCard): Promise<unknown>;
+  /** 支持主动更新原卡的渠道可在点击、文字选择或过期时移除按钮。 */
+  finishSelection?(cardId: string, selected: boolean): Promise<void>;
 }
 
 /** 复用序列化文本检查长度并生成工具结果，资源正文仅作为待分析数据。 */

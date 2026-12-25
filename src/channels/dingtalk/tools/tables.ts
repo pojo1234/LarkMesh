@@ -3,7 +3,7 @@ import type { MessageSource } from "../../channel.js";
 import { rangeSize } from "../../../tools/sheets.js";
 import { Type } from "typebox";
 import { defineTool } from "../../../tools/tool.js";
-import { createReader, type Gateway, id, segment } from "./reader.js";
+import { createReader, type Gateway, id } from "./reader.js";
 
 const sheetName = Type.String({ minLength: 1, maxLength: 200 });
 const rangePattern = /^[A-Za-z]{1,3}[1-9][0-9]{0,6}(:[A-Za-z]{1,3}[1-9][0-9]{0,6})?$/;
@@ -35,9 +35,9 @@ export function createDingtalkSheetsTool(gateway: Gateway, source: () => Message
     ]),
     /** 先校验单元格范围，再请求对应的工作表资源。 */
     async execute(_id, params) {
-      const sheets = `/v1.0/doc/workbooks/${segment(params.workbookId)}/sheets`;
-      if (params.action === "list_sheets") return read(sheets);
-      return read(`${sheets}/${segment(params.sheetId)}/ranges/${segment(validateRange(params.range))}`);
+      if (params.action === "list_sheets") return read((api, operator) => api.sheets(operator, params.workbookId));
+      const range = validateRange(params.range);
+      return read((api, operator) => api.range(operator, params.workbookId, params.sheetId, range));
     },
   });
 }
@@ -48,7 +48,7 @@ export function createDingtalkAiTableTool(gateway: Gateway, source: () => Messag
   return defineTool({
     name: "dingtalk_ai_table",
     label: "钉钉 AI 表格",
-    description: "只读访问钉钉 AI 表格（多维表格）。按 Base ID 列出数据表，按数据表 ID 或名称读取字段、分页记录或单条记录。",
+    description: "只读访问钉钉 AI 表格（多维表格）。baseId 使用分享链接 /i/nodes/ 后的节点 ID，不能用内嵌页面的 docKey 或 dentryKey。按 Base ID 列出数据表，按数据表 ID 或名称读取字段、分页记录或单条记录。",
     parameters: Type.Union([
       Type.Object({ action: Type.Literal("list_sheets"), baseId: id }, { additionalProperties: false }),
       Type.Object({ action: Type.Literal("list_fields"), baseId: id, sheet: sheetName }, { additionalProperties: false }),
@@ -62,16 +62,12 @@ export function createDingtalkAiTableTool(gateway: Gateway, source: () => Messag
     ]),
     /** 分别处理表结构、单条记录和分页查询。 */
     async execute(_id, params) {
-      const sheets = `/v1.0/notable/bases/${segment(params.baseId)}/sheets`;
-      if (params.action === "list_sheets") return read(sheets);
-      const sheet = `${sheets}/${segment(params.sheet)}`;
-      if (params.action === "list_fields") return read(`${sheet}/fields`);
-      if (params.action === "get_record") return read(`${sheet}/records/${segment(params.recordId)}`);
-      return read(`${sheet}/records/list`, {
-        maxResults: params.pageSize ?? 30,
-        fieldIdOrNames: params.fields,
-        nextToken: params.nextToken,
-      }, "POST");
+      const { baseId } = params;
+      if (params.action === "list_sheets") return read((api, operator) => api.tables(operator, baseId));
+      const { sheet } = params;
+      if (params.action === "list_fields") return read((api, operator) => api.fields(operator, baseId, sheet));
+      if (params.action === "get_record") return read((api, operator) => api.record(operator, baseId, sheet, params.recordId));
+      return read((api, operator) => api.records(operator, baseId, sheet, params.pageSize ?? 30, params.fields, params.nextToken));
     },
   });
 }

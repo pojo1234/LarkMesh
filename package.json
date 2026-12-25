@@ -25,6 +25,9 @@
     "check": "npm run build && npm test"
   },
   "dependencies": {
+    "@alicloud/dingtalk": "2.2.60",
+    "@alicloud/openapi-client": "0.4.15",
+    "@alicloud/tea-util": "1.4.11",
     "@earendil-works/pi-coding-agent": "0.74.0",
     "@larksuiteoapi/node-sdk": "1.77.0",
     "@wecom/aibot-node-sdk": "1.0.7",
@@ -35,6 +38,7 @@
     "typebox": "1.4.7"
   },
   "devDependencies": {
+    "@alicloud/tea-typescript": "1.8.0",
     "@types/node": "24.10.1",
     "@types/pg": "8.15.6",
     "typescript": "5.9.3"

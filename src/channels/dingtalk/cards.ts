@@ -46,19 +46,28 @@ export function parseDingtalkSelection(raw: unknown): { userId: string; token: s
   if (!data) return;
   const cardId = data.outTrackId ?? data.out_track_id;
   const userId = data.userId ?? data.user_id;
-  if (typeof cardId !== "string" || typeof userId !== "string" || !userId) return;
-  /** 限制递归深度，在嵌套回调中查找选项令牌。 */
-  const find = (value: unknown, depth: number): string | undefined => {
+  if (typeof cardId !== "string" || !cardId || typeof userId !== "string" || !userId) return;
+  // Stream 的 value、content 可能同时包含同一动作。拒绝相互矛盾的按钮或跨卡令牌。
+  const tokens = new Set<string>();
+  const find = (value: unknown, depth: number): void => {
     if (depth === 0) return;
-    if (typeof value === "string" && value.startsWith("lmsel:")) return value.slice(6);
+    if (typeof value === "string" && value.startsWith("lmsel:")) {
+      tokens.add(value.slice(6));
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const child of value) find(child, depth - 1);
+      return;
+    }
     const item = record(value);
     if (!item) return;
-    for (const key of ["actionId", "action_id", "actionData", "a2uiAction", "context", "content", "params"]) {
-      const token = find(item[key], depth - 1);
-      if (token) return token;
+    for (const key of ["actionId", "action_id", "actionIds", "cardPrivateData", "actionData",
+      "a2uiAction", "a2uiEvent", "action", "event", "name", "value", "context", "content", "params"]) {
+      if (Object.hasOwn(item, key)) find(item[key], depth - 1);
     }
   };
-  const token = find(data, 8);
-  if (!token || token.split(":", 1)[0] !== cardId) return;
+  find(data, 12);
+  const [token] = tokens;
+  if (tokens.size !== 1 || !token?.startsWith(`${cardId}:`) || !/^\d+$/.test(token.slice(cardId.length + 1))) return;
   return { cardId, userId, token };
 }

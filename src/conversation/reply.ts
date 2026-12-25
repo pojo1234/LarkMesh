@@ -50,7 +50,7 @@ export class MessageReply {
     const { messageId, cardId, channel } = this;
     if (cardId && channel.updateReplyCard) {
       try {
-        const fits = message.text.length <= CARD_LIMIT;
+        const fits = message.text.length <= CARD_LIMIT && (channel.fitsReplyCard?.(message.text) ?? true);
         const text = fits ? message.text : "处理完成，完整结果见后续回复。";
         if (channel.finalizeReplyCard) await channel.finalizeReplyCard(cardId, text);
         else await channel.updateReplyCard(messageId, text, cardId, this.inThread);
@@ -66,7 +66,7 @@ export class MessageReply {
   async fail(error: unknown) {
     await this.finish(false);
     const text = error instanceof Error && error.name === "TimeoutError"
-      ? "处理超时，请简化问题后重试。"
+      ? "处理超时，部分操作可能已完成。定时任务请先用 /tasks 核对，避免重复创建。"
       : "处理失败，请稍后重试；如果持续失败请联系维护人员。";
     try {
       await this.send({ kind: "error", text });

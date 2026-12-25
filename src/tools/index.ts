@@ -1,5 +1,6 @@
 /** 公共工具的装配入口，按执行场景合并当前渠道提供的工具。 */
 import type { ChannelPlatform } from "../channels/channel.js";
+import { createHash } from "node:crypto";
 import type { SelectionRequests } from "../interaction/selection.js";
 import type { MemoryStore } from "../memory/store.js";
 import type { ScheduledJobService } from "../scheduled/service.js";
@@ -25,6 +26,7 @@ export function createToolFactory({ memory, jobs, selections, gateway }: ToolSer
     const interactive = !request.scheduled;
     /** 校验排队期间的连接状态，工具装配后还要防止同一机器人换凭据。 */
     const activeChannel = (expected?: ToolChannel) => {
+      current().signal?.throwIfAborted();
       const active = gateway(request.source.platform);
       if (request.isCurrent?.() === false || (expected && active !== expected)) {
         throw new Error("渠道连接已变更，请重新发起请求");
@@ -59,11 +61,19 @@ export function createToolFactory({ memory, jobs, selections, gateway }: ToolSer
       },
     }));
     if (!interactive) return guarded;
-    guarded.push(createSendAttachmentTool(new WorkspaceFiles(workspace), (kind, name, data) =>
-      activeChannel(channel).sendFile(source(), kind, name, data)));
+    const deliveries = new Map<string, Promise<unknown>>();
+    guarded.push(createSendAttachmentTool(new WorkspaceFiles(workspace), (kind, name, data) => {
+      const active = activeChannel(channel);
+      const target = source();
+      const key = JSON.stringify([target.scope, target.messageId, kind, name, createHash("sha256").update(data).digest("hex")]);
+      const delivery = deliveries.get(key) ?? active.sendFile(target, kind, name, data);
+      deliveries.set(key, delivery);
+      return delivery;
+    }));
     if (channel.sendSelection) {
-      guarded.push(createSelectionTool(selections, current, (origin, card) =>
-        activeChannel(channel).sendSelection!(origin, card)));
+      guarded.push(createSelectionTool(selections, current,
+        (origin, card) => activeChannel(channel).sendSelection!(origin, card),
+        channel.finishSelection ? (id, selected) => activeChannel(channel).finishSelection!(id, selected) : undefined));
     }
     return guarded;
   };
