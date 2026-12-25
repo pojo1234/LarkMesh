@@ -61,7 +61,7 @@ export class WecomGateway implements Channel, ToolChannel {
 
   /** 为已启用的机器人配置 SDK 心跳与重连次数。 */
   constructor(config: Config["wecom"]) {
-    if (!config.enabled) throw new Error("WECOM_ENABLED=false 时不应创建 WecomGateway");
+    if (!config.enabled) throw new Error("企微渠道关闭时不应创建 WecomGateway");
     this.botId = config.botId!;
     this.ws = new WSClient({
       botId: this.botId,

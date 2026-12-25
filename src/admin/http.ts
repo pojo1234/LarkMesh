@@ -1,16 +1,18 @@
 /** 提供本机管理页面及其接口，集中处理来源校验、请求解析与错误响应。 */
+import type { ChatRunner } from "../agent/debug.js";
+import { parseChat, streamChat } from "./chat.js";
 import { serviceSections, type ServiceSection } from "./service-settings.js";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ScheduledConflictError, type ScheduledJobService } from "../scheduled/service.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
 import type { AdminStore, PolicySnapshot } from "./store.js";
-import { ConfigError } from "../config.js";
+import { ConfigConflict, ConfigError } from "../config.js";
 import { channels, type ChannelPlatform } from "../channels/channel.js";
 import { validatePolicy } from "./policy.js";
 
 interface Dependencies {
-  available?: boolean;
+  chat?: ChatRunner;
   canEnable?: (channel: ChannelPlatform) => boolean;
   botSettings?: {
     describe(channel: ChannelPlatform): unknown;
@@ -21,7 +23,9 @@ interface Dependencies {
     save(section: ServiceSection, input: unknown): Promise<void>;
     testModel(input: unknown): Promise<unknown>;
   };
-  store: Pick<AdminStore, "savePolicy" | "record" | "activity" | "jobRuns">;
+  store: Pick<AdminStore, "record" | "activity" | "jobRuns"> & {
+    savePolicy(settings: PolicySnapshot["settings"], revision: number): Promise<PolicySnapshot | undefined>;
+  };
   jobs: Pick<ScheduledRepository, "listJobs" | "readJob">;
   service: Pick<ScheduledJobService, "mutateAsAdmin">;
   snapshot(): PolicySnapshot;
@@ -43,8 +47,13 @@ function json(response: ServerResponse, code: number, body: unknown) {
 }
 
 const assets = new Map([
+  ["/admin/feishu.ico", ["feishu.ico", "image/x-icon"]],
+  ["/admin/wecom.ico", ["wecom.ico", "image/x-icon"]],
+  ["/admin/dingtalk.ico", ["dingtalk.ico", "image/x-icon"]],
   ["/admin", ["index.html", "text/html"]],
   ["/admin/", ["index.html", "text/html"]],
+  ["/admin/chat.js", ["chat.js", "text/javascript"]],
+  ["/admin/chat.css", ["chat.css", "text/css"]],
   ["/admin/console.css", ["console.css", "text/css"]],
   ["/admin/console.js", ["console.js", "text/javascript"]],
 ]);
@@ -69,7 +78,7 @@ class RequestError extends Error {
 }
 
 /** 限制请求体大小并解析 JSON 参数。 */
-async function readBody(request: IncomingMessage) {
+async function readBody(request: IncomingMessage, limit = 256_000) {
   if (request.headers["content-type"]?.split(";")[0] !== "application/json") {
     throw new RequestError(415, "请求需要使用 JSON");
   }
@@ -78,9 +87,9 @@ async function readBody(request: IncomingMessage) {
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const buffer = Buffer.from(chunk);
     size += buffer.length;
-    if (size > 256_000) {
+    if (size > limit) {
       request.resume();
-      throw new RequestError(413, "配置内容超出大小限制");
+      throw new RequestError(413, "请求内容超出大小限制");
     }
     chunks.push(buffer);
   }
@@ -101,16 +110,12 @@ export function createAdminHandler(deps: Dependencies) {
       json(response, 403, { error: "管理后台只允许从本机浏览器直接访问" });
       return true;
     }
-    if (deps.available === false) {
-      json(response, 503, { error: "管理后台未初始化，请先应用数据库迁移 004" });
-      return true;
-    }
     const asset = assets.get(path);
     if (asset && request.method === "GET") {
       const [name, type] = asset as [string, string];
       const data = await readFile(new URL(`./web/${name}`, import.meta.url))
         .catch(() => readFile(new URL(`../../../src/admin/web/${name}`, import.meta.url)));
-      response.writeHead(200, { ...headers, "content-type": `${type}; charset=utf-8` });
+      response.writeHead(200, { ...headers, "content-type": type.startsWith("image/") ? type : `${type}; charset=utf-8` });
       response.end(data);
       return true;
     }
@@ -122,7 +127,14 @@ export function createAdminHandler(deps: Dependencies) {
       const method = request.method;
       const botChannel = channels.find((channel) => path === `/admin/api/channels/${channel}/credentials`);
       const section = serviceSections.find((part) => path === `/admin/api/services/${part}`);
-      if (path === "/admin/api/services" && deps.serviceSettings && method === "GET") {
+      if (path === "/admin/api/chat" && method === "POST") {
+        if (!deps.chat) throw new RequestError(409, "请启用模型并重启服务");
+        const body = await readBody(request, 10_000_000);
+        let input;
+        try { input = parseChat(body); }
+        catch (error) { throw new RequestError(400, (error as Error).message); }
+        await streamChat(response, input, deps.chat, headers);
+      } else if (path === "/admin/api/services" && deps.serviceSettings && method === "GET") {
         json(response, 200, deps.serviceSettings.describe(url.searchParams.get("skills") !== "0"));
       } else if (path === "/admin/api/services/model/test" && deps.serviceSettings && method === "POST") {
         const result = await deps.serviceSettings.testModel(await readBody(request));
@@ -194,7 +206,7 @@ export function createAdminHandler(deps: Dependencies) {
     } catch (error) {
       if (error instanceof RequestError) json(response, error.status, { error: error.message });
       else if (error instanceof ConfigError) json(response, 400, { error: error.message });
-      else if (error instanceof ScheduledConflictError) json(response, 409, { error: error.message });
+      else if (error instanceof ConfigConflict || error instanceof ScheduledConflictError) json(response, 409, { error: error.message });
       else {
         console.error("管理后台操作失败", error instanceof Error ? error.name : "unknown");
         json(response, 500, { error: "操作失败，请检查服务日志与数据库配置" });

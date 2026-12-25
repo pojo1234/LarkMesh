@@ -1,4 +1,4 @@
-/** 读取环境变量并校验渠道、数据库、模型和工作区的启动配置。 */
+/** 运行配置类型、部署变量和后台校验规则。 */
 import { resolve } from "node:path";
 
 /** 环境变量、后台校验和下拉列表共用同一份可选值。 */
@@ -59,9 +59,6 @@ export function skillPaths(skillsDir: string, workspace?: Config["workspace"]): 
   return workspace?.skillsDir ? [skillsDir, workspace.skillsDir] : [skillsDir];
 }
 
-/** 仅将不区分大小写的 true 解释为启用。 */
-const bool = (value: string | undefined) => value?.toLowerCase() === "true";
-
 /** 仅用于可安全返回给管理员的配置错误。 */
 export class ConfigError extends Error {}
 
@@ -87,20 +84,6 @@ export function validateModel(model: Config["pi"]): Config["pi"] {
   return model;
 }
 
-/** 仅在后台未保存模型配置时读取并校验环境中的整组模型参数。 */
-function environmentModel(env: NodeJS.ProcessEnv): Config["pi"] {
-  return validateModel({
-    enabled: bool(env.PI_ENABLED),
-    provider: env.PI_MODEL_PROVIDER ?? "aigateway",
-    modelId: env.PI_MODEL_ID,
-    baseUrl: env.PI_MODEL_BASE_URL,
-    api: selected(env.PI_MODEL_API ?? "openai-responses", modelApis, "PI_MODEL_API"),
-    apiKey: env.PI_MODEL_API_KEY,
-    thinkingLevel: selected(env.PI_THINKING_LEVEL ?? "medium", thinkingLevels, "PI_THINKING_LEVEL"),
-    vision: bool(env.PI_MODEL_VISION),
-  });
-}
-
 /** 初始化数据库只依赖连接配置，无需加载机器人、工作区或模型参数。 */
 export function loadDatabaseConfig(env: NodeJS.ProcessEnv = process.env): Pick<Config, "databaseUrl" | "databaseSslMode"> {
   const databaseUrl = env.DATABASE_URL?.trim();
@@ -112,77 +95,14 @@ export function loadDatabaseConfig(env: NodeJS.ProcessEnv = process.env): Pick<C
   return { databaseUrl, databaseSslMode };
 }
 
-/** 启动时只校验未被后台配置覆盖的环境参数。 */
-export function loadConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  { validateChannelCredentials = true, savedModel, validateWorkspace = true }: {
-    validateChannelCredentials?: boolean;
-    savedModel?: Config["pi"];
-    validateWorkspace?: boolean;
-  } = {},
-): Config {
-  const agentName = (env.AGENT_NAME ?? "LarkMesh").trim();
-  if (!agentName || agentName.length > 80) throw new Error("AGENT_NAME 必须是 1 到 80 个字符");
+export type EnvConfig = Pick<Config, "host" | "port" | "databaseUrl" | "databaseSslMode" | "dataDir">;
 
+export function loadEnvConfig(env: NodeJS.ProcessEnv): EnvConfig {
   const port = Number(env.PORT ?? 8080);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT 必须是有效端口");
+  return { ...loadDatabaseConfig(env), host: env.HOST ?? "0.0.0.0", port, dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data") };
+}
 
-  const maxImageBytes = Number(env.FEISHU_MAX_IMAGE_BYTES ?? 8_000_000);
-  if (!Number.isInteger(maxImageBytes) || maxImageBytes < 1 || maxImageBytes > 20_000_000) {
-    throw new Error("FEISHU_MAX_IMAGE_BYTES 必须是 1 到 20000000 之间的整数");
-  }
-
-  const workspaceDir = env.LARKMESH_WORKSPACE_DIR?.trim();
-  const workspaceSkillsDir = env.LARKMESH_WORKSPACE_SKILLS_DIR?.trim();
-  if (validateWorkspace && workspaceSkillsDir && !workspaceDir) {
-    throw new Error("设置 LARKMESH_WORKSPACE_SKILLS_DIR 时必须配置 LARKMESH_WORKSPACE_DIR");
-  }
-
-  const config: Config = {
-    agentName,
-    host: env.HOST ?? "0.0.0.0",
-    port,
-    ...loadDatabaseConfig(env),
-    dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data"),
-    skillsDir: resolve(env.LARKMESH_SKILLS_DIR ?? "skills"),
-    workspace: workspaceDir
-      ? { rootDir: resolve(workspaceDir), skillsDir: workspaceSkillsDir ? resolve(workspaceSkillsDir) : undefined }
-      : undefined,
-    feishu: {
-      enabled: bool(env.FEISHU_ENABLED),
-      appId: env.FEISHU_APP_ID,
-      appSecret: env.FEISHU_APP_SECRET,
-      botOpenId: env.FEISHU_BOT_OPEN_ID,
-      maxImageBytes,
-    },
-    wecom: {
-      enabled: bool(env.WECOM_ENABLED),
-      botId: env.WECOM_BOT_ID?.trim(),
-      secret: env.WECOM_SECRET?.trim(),
-    },
-    dingtalk: {
-      enabled: bool(env.DINGTALK_ENABLED),
-      clientId: env.DINGTALK_CLIENT_ID?.trim(),
-      clientSecret: env.DINGTALK_CLIENT_SECRET?.trim(),
-      robotCode: env.DINGTALK_ROBOT_CODE?.trim(),
-      cardsEnabled: bool(env.DINGTALK_CARDS_ENABLED),
-    },
-    transcription: {
-      url: env.LARKMESH_TRANSCRIPTION_URL?.trim() || undefined,
-      model: env.LARKMESH_TRANSCRIPTION_MODEL?.trim() || "whisper-1",
-      apiKey: env.LARKMESH_TRANSCRIPTION_API_KEY?.trim() || undefined,
-    },
-    pi: savedModel ?? environmentModel(env),
-  };
-
-  if (validateChannelCredentials && config.feishu.enabled && (!config.feishu.appId || !config.feishu.appSecret)) {
-    throw new Error("FEISHU_ENABLED=true 时必须配置 FEISHU_APP_ID/FEISHU_APP_SECRET");
-  }
-  if (validateChannelCredentials && config.wecom.enabled && (!config.wecom.botId || !config.wecom.secret)) {
-    throw new Error("WECOM_ENABLED=true 时必须配置 WECOM_BOT_ID/WECOM_SECRET");
-  }
-  if (validateChannelCredentials && config.dingtalk.enabled && (!config.dingtalk.clientId || !config.dingtalk.clientSecret)) {
-    throw new Error("DINGTALK_ENABLED=true 时必须配置 DINGTALK_CLIENT_ID/DINGTALK_CLIENT_SECRET");
-  }
-  return config;
+export class ConfigConflict extends Error {
+  constructor() { super("配置已经被更新，请刷新后重试"); }
 }

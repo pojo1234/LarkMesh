@@ -20,6 +20,8 @@ try {
     await client.query(sql.replace(/^BEGIN;\s*/i, "").replace(/COMMIT;\s*$/i, ""));
     console.info(`Applied ${fileURLToPath(new URL(name, directory))}`);
   }
+  // 新库的 004 仅创建空策略表，升级库保留原表用于回滚。
+  await client.query("DROP TABLE larkmesh.admin_policy");
   await client.query("COMMIT");
 } catch (error) {
   await client.query("ROLLBACK");

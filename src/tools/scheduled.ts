@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import type { ScheduledJobService } from "../scheduled/service.js";
 import { describeSchedule } from "../scheduled/schedule.js";
 
-const scheduleSchema = Type.Union([
+export const scheduleSchema = Type.Union([
   Type.Object({
     kind: Type.Literal("after"),
     delaySeconds: Type.Integer({ minimum: 1, maximum: 31_536_000 }),

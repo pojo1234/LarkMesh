@@ -32,37 +32,6 @@ export function sameSettings(left: object, right: object): boolean {
   return Object.keys({ ...left, ...right }).every((key) => Reflect.get(left, key) === Reflect.get(right, key));
 }
 
-/** 按分组持久化后台配置，只在原子写入成功后更新当前快照。 */
-export class SettingsFile<T extends object> {
-  private readonly queue = new WriteQueue();
-
-  /** 仅由 open 在各组通过校验后构造。 */
-  private constructor(private readonly path: string, readonly current: Partial<T>) {}
-
-  /** 只读取声明过的配置组，各组的字段规则由调用方决定。 */
-  static async open<T extends object>(
-    path: string, keys: readonly (keyof T)[], parse: (key: keyof T, value: T[keyof T]) => T[keyof T],
-  ) {
-    const stored = await readJson<Partial<T>>(path);
-    const current: Partial<T> = {};
-    for (const key of keys) {
-      const value = stored?.[key];
-      if (value !== undefined) current[key] = parse(key, value);
-    }
-    return new SettingsFile<T>(path, current);
-  }
-
-  /** 排队后再读取旧值，避免并发修改相互覆盖。 */
-  update<K extends keyof T>(key: K, change: (previous?: T[K]) => T[K] | Promise<T[K]>): Promise<T[K]> {
-    return this.queue.run(this.path, async () => {
-      const value = await change(this.current[key]);
-      await atomicWrite(this.path, JSON.stringify({ ...this.current, [key]: value }));
-      this.current[key] = value;
-      return value;
-    });
-  }
-}
-
 export interface DataPaths {
   root: string;
   longTermMemory: string;
@@ -105,12 +74,6 @@ export async function atomicWrite(path: string, contents: string): Promise<void>
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temporary, contents, { mode: 0o600 });
   await rename(temporary, path);
-}
-
-/** 仅在文件不存在时返回空值，损坏的 JSON 交给调用者处理。 */
-async function readJson<T>(path: string): Promise<T | undefined> {
-  const text = await readText(path);
-  return text === undefined ? undefined : JSON.parse(text) as T;
 }
 
 /** 首次启动时允许配置或记忆文件不存在，其他读错误继续上报。 */

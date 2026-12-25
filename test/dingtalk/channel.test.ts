@@ -1,8 +1,8 @@
 import { mockDingtalkSdk } from "./sdk.js";
+import { loadLegacyConfig as loadConfig } from "../../scripts/legacy-config.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { loadConfig } from "../../src/config.js";
 import { cardComponents, cardMessages, parseDingtalkSelection } from "../../src/channels/dingtalk/cards.js";
 import { DingtalkGateway } from "../../src/channels/dingtalk/client.js";
 import { scopeKey } from "../../src/channels/channel.js";

@@ -20,6 +20,7 @@
     "build": "node -e \"require('node:fs').rmSync('dist', {recursive:true,force:true})\" && tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env --import tsx src/app.ts",
     "dev": "node --env-file-if-exists=.env --import tsx --watch src/app.ts",
+    "db:migrate-config": "node --env-file-if-exists=.env --import tsx scripts/migrate-config.ts",
     "db:init": "node --env-file-if-exists=.env --import tsx scripts/init-db.ts",
     "test": "node --import tsx --test test/*.test.ts test/wecom/*.test.ts test/dingtalk/*.test.ts",
     "check": "npm run build && npm test"

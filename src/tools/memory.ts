@@ -40,7 +40,7 @@ function memoryWriteTool(memory: MemoryStore, source: () => MessageSource) {
 }
 
 /** 创建只读记忆检索工具，不向模型暴露任意文件读取能力。 */
-function memorySearchTool(memory: MemoryStore) {
+export function memorySearchTool(memory: MemoryStore) {
   return defineTool({
     name: "memory_search",
     label: "搜索共享业务记忆",

@@ -1,6 +1,7 @@
+import { loadLegacyConfig as loadConfig } from "../scripts/legacy-config.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadConfig, loadDatabaseConfig } from "../src/config.js";
+import { loadDatabaseConfig, loadEnvConfig } from "../src/config.js";
 
 const database = { DATABASE_URL: "postgresql://test:test@localhost/test" };
 
@@ -57,4 +58,12 @@ test("loads an optional Workspace Skill directory when a Workspace is configured
     () => loadConfig({ ...database, LARKMESH_WORKSPACE_SKILLS_DIR: "local-life-workspace/.agents/skills" }),
     /必须配置 LARKMESH_WORKSPACE_DIR/,
   );
+});
+
+test("运行时只读取五项部署变量，旧业务变量不参与启动校验", () => {
+  const env = { ...database, PORT: "7000", HOST: "127.0.0.1", LARKMESH_DATA_DIR: "/tmp/larkmesh" };
+  assert.deepEqual(loadEnvConfig({ ...env, PI_MODEL_API: "invalid", FEISHU_ENABLED: "true", AGENT_NAME: "" }), {
+    port: 7000, host: "127.0.0.1", dataDir: "/tmp/larkmesh", databaseUrl: database.DATABASE_URL, databaseSslMode: "require",
+  });
+  assert.throws(() => loadEnvConfig({ ...env, PORT: "0" }), /PORT/);
 });

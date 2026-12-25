@@ -12,9 +12,9 @@
 
 1. 安装 Node.js 22.12+ 与锁文件依赖，配置 PostgreSQL 网络、TLS 与凭据。
 2. 初始化空数据库，创建可写的数据目录，确认 Workspace 和 Skill 目录存在。
-3. 配置模型和机器人，通过应用可用范围及部署隔离限制使用者；当前没有应用内白名单和独立调度开关。
+3. 已有部署先[迁移旧配置](../db/migrations/README.md)，核对渠道开关和到期任务。
 4. 用进程管理器注入变量并执行 `node --import tsx src/app.ts`；或使用读取项目 .env 的 `corepack yarn start`。
-5. 验证飞书事件订阅、API 权限和资源共享范围。
+5. 从本机管理后台配置模型、机器人和访问白名单，按提示重启。验证飞书事件订阅、API 权限和资源共享范围。
 
 生产数据库使用 require 校验证书；私有 CA 可通过 NODE_EXTRA_CA_CERTS 配置信任，不关闭生产校验。详见 [配置](configuration.md)。
 

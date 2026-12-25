@@ -24,7 +24,7 @@ export async function analyzePdf(session: AgentSession, pdf: Buffer, request: st
 }
 
 /** 按模型协议将 PDF 注入临时请求，拒绝不支持的请求结构。 */
-function attachPdf(payload: unknown, api: string, pdf: Buffer) {
+export function attachPdf(payload: unknown, api: string, pdf: Buffer) {
   const body = payload as { input?: unknown; messages?: unknown };
   const messages = api === "openai-responses" ? body.input : body.messages;
   const user = Array.isArray(messages) ? messages.at(-1) : undefined;

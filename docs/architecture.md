@@ -22,7 +22,7 @@ flowchart LR
 
 | 目录 | 职责 |
 |---|---|
-| app.ts / config.ts | 配置、装配、服务启动关闭 |
+| app.ts / config.ts / config-service.ts | 配置、装配、服务启动关闭 |
 | channels/ | 渠道契约、会话标识、连接生命周期和渠道差异 |
 | channels/feishu/、channels/wecom/、channels/dingtalk/ | 各自的 SDK、事件解析、消息投递和专属工具 |
 | conversation/ | 事件去重、访问检查、会话绑定、引用和附件准备、命令与回复 |
@@ -46,7 +46,7 @@ flowchart LR
 
 收到关停信号后，服务停止接收新消息和轮询任务，取消卡片等待。已接收的消息和扫描结束后断开渠道，HTTP 请求也结束后再关闭数据库。整个过程最多等待 30 秒。
 
-PostgreSQL 保存会话绑定、群模式、事件领取、任务、运行记录和回执。持久卷保存 MEMORY.md、每日记忆、Session JSONL、后台配置和工作区文件。
+PostgreSQL 保存服务配置、渠道配置、会话绑定、群模式、事件领取、任务、运行记录和回执。持久卷保存 MEMORY.md、每日记忆、Session JSONL 和工作区文件。
 
 ## 扩展边界
 

@@ -76,6 +76,6 @@ export class DisabledAgent implements AgentRuntime {
 
   /** 返回提示，不创建模型会话。 */
   async run(): Promise<AgentTurn> {
-    return { text: `${this.agentName} 的模型尚未配置，请在 Runtime 中配置 PI_* 环境变量并启用 PI_ENABLED。` };
+    return { text: `${this.agentName} 的模型尚未配置，请在管理后台配置并启用模型，保存后重启服务。` };
   }
 }

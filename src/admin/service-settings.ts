@@ -3,10 +3,10 @@ import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadSkills } from "@earendil-works/pi-coding-agent";
 import {
-  ConfigError, configText, loadConfig, modelApis, selected, skillPaths, thinkingLevels, validateModel, type Config,
+  ConfigError, configText, ConfigConflict, modelApis, selected, skillPaths, thinkingLevels, validateModel, type Config, type EnvConfig,
 } from "../config.js";
 import { defaultAssistantInstructions } from "../conversation/instructions.js";
-import { sameSettings, SettingsFile } from "../storage.js";
+import { sameSettings } from "../storage.js";
 
 export const serviceSections = ["model", "transcription", "skills", "workspace", "assistant"] as const;
 export type ServiceSection = typeof serviceSections[number];
@@ -14,8 +14,8 @@ type Model = Config["pi"];
 type Transcription = Config["transcription"];
 const assistantMaxLength = 8_000;
 
-type GroupSettings = {
-  assistant: { instructions: string };
+export type GroupSettings = {
+  assistant: { name: string; instructions: string };
   model: Model;
   transcription: Transcription;
   skills: { directory: string };
@@ -83,7 +83,7 @@ export async function validateWorkspace({ rootDir, skillsDir }: GroupSettings["w
 }
 
 /** 按分组选择校验规则，避免无关字段覆盖其他配置。 */
-function parseGroup(section: ServiceSection, input: unknown, previous: GroupSettings[ServiceSection] | undefined) {
+export function parseGroup(section: ServiceSection, input: unknown, previous: GroupSettings[ServiceSection] | undefined) {
   const data = object(input);
   switch (section) {
     case "assistant": {
@@ -92,7 +92,9 @@ function parseGroup(section: ServiceSection, input: unknown, previous: GroupSett
           /[\p{Cc}]/u.test(instructions.replace(/[\r\n\t]/g, ""))) {
         throw new ConfigError(`助手设定须为不超过 ${assistantMaxLength} 个字符的文本`);
       }
-      return { instructions: instructions.replace(/\r\n?/g, "\n").trim() };
+      const name = configText(data.name ?? (previous as GroupSettings["assistant"])?.name ?? "LarkMesh", "助手名称", 80);
+      if (!name) throw new ConfigError("请输入助手名称");
+      return { name, instructions: instructions.replace(/\r\n?/g, "\n").trim() };
     }
     case "model": return parseModel(data, previous as Model | undefined);
     case "transcription": {
@@ -115,8 +117,8 @@ function parseGroup(section: ServiceSection, input: unknown, previous: GroupSett
 }
 
 /** 把运行配置映射为后台配置分组。 */
-function fromConfig(config: Config): GroupSettings {
-  return { assistant: { instructions: "" }, model: config.pi, transcription: config.transcription, skills: { directory: config.skillsDir }, workspace: config.workspace ?? {} };
+export function fromConfig(config: Config): GroupSettings {
+  return { assistant: { name: config.agentName, instructions: "" }, model: config.pi, transcription: config.transcription, skills: { directory: config.skillsDir }, workspace: config.workspace ?? {} };
 }
 
 /** 仅返回服务来源和路径，去掉查询参数及凭据。 */
@@ -130,46 +132,38 @@ function publicUrl(value?: string) {
 
 /** 负责配置分组的持久化、脱敏展示和模型连通性测试。 */
 export class ServiceSettingsStore {
-  /** 使用已校验的服务配置文件。 */
-  private constructor(private readonly file: SettingsFile<GroupSettings>) {}
+  constructor(
+    private readonly current: GroupSettings,
+    private readonly revisions: Record<ServiceSection, number>,
+    private readonly persist: (section: ServiceSection, value: GroupSettings[ServiceSection], revision: number) => Promise<void>,
+  ) {}
 
-  /** 从数据目录加载并重新校验各配置分组。 */
-  static async open(root: string) {
-    const file = await SettingsFile.open<GroupSettings>(join(root, "service-settings.json"), serviceSections,
-      (section, value) => parseGroup(section, value, undefined));
-    return new ServiceSettingsStore(file);
-  }
-
-  /** 以环境变量为基础，应用后台已保存的分组。 */
-  load(env: NodeJS.ProcessEnv): Config {
-    const { model, transcription, skills, workspace } = this.file.current;
-    const config = loadConfig(env, { validateChannelCredentials: false, savedModel: model, validateWorkspace: !workspace });
-    if (transcription) config.transcription = transcription;
-    if (skills) config.skillsDir = skills.directory;
-    if (workspace) config.workspace = workspace.rootDir ? { rootDir: workspace.rootDir, skillsDir: workspace.skillsDir } : undefined;
-    return config;
+  load(base: EnvConfig): Config {
+    const { assistant, model, transcription, skills, workspace } = this.current;
+    return { ...base, feishu: { enabled: false, maxImageBytes: 8_000_000 }, wecom: { enabled: false },
+      dingtalk: { enabled: false, cardsEnabled: false }, agentName: assistant.name, pi: model, transcription,
+      skillsDir: skills.directory, workspace: workspace.rootDir ? { ...workspace, rootDir: workspace.rootDir } : undefined };
   }
 
   /** 每轮读取最新助手指令，空值表示使用默认文案。 */
   get assistantInstructions(): string {
-    return this.file.current.assistant?.instructions ?? "";
+    return this.current.assistant.instructions;
   }
 
   /** 生成脱敏的配置摘要并标记尚未生效的修改。 */
   describeSections(active: Config) {
     const baseline = fromConfig(active);
-    const candidate = { ...baseline, ...this.file.current };
-    /** 区分配置来源和需要重启才生效的变更。 */
+    const candidate = this.current;
+    /** 返回编辑时的版本，区分需要重启才生效的变更。 */
     const meta = (section: ServiceSection) => ({
-      source: this.file.current[section] ? "console" : "environment",
-      restartRequired: this.file.current[section] !== undefined &&
-        !sameSettings(candidate[section], baseline[section]),
+      revision: this.revisions[section],
+      restartRequired: !sameSettings(candidate[section], baseline[section]),
     });
     const { apiKey: _modelKey, ...model } = candidate.model;
     const { apiKey: _transcriptionKey, ...transcription } = candidate.transcription;
     return {
-      assistant: { instructions: this.assistantInstructions, defaultInstructions: defaultAssistantInstructions(active.agentName),
-        maxLength: assistantMaxLength, restartRequired: false },
+      assistant: { name: candidate.assistant.name, revision: this.revisions.assistant, instructions: this.assistantInstructions, defaultInstructions: defaultAssistantInstructions(active.agentName),
+        maxLength: assistantMaxLength, restartRequired: candidate.assistant.name !== active.agentName },
       model: { ...model, modelApis, thinkingLevels, baseUrl: publicUrl(model.baseUrl), hasKey: Boolean(_modelKey), ...meta("model") },
       transcription: { ...transcription, url: publicUrl(transcription.url), hasKey: Boolean(_transcriptionKey), ...meta("transcription") },
       skills: { directory: candidate.skills.directory, ...meta("skills") },
@@ -205,21 +199,23 @@ export class ServiceSettingsStore {
 
   /** 按顺序验证和保存单个分组，失败时保留原配置。 */
   async save(section: ServiceSection, input: unknown, active: Config): Promise<void> {
-    await this.file.update(section, async (saved) => {
-      const previous = saved ?? fromConfig(active)[section];
-      const value = parseGroup(section, input, previous);
-      if ("instructions" in value && value.instructions === defaultAssistantInstructions(active.agentName)) {
-        value.instructions = "";
-      }
-      if (section === "skills") await requireDirectory((value as GroupSettings["skills"]).directory, "Skill 目录");
-      if (section === "workspace") await validateWorkspace(value as GroupSettings["workspace"]);
-      return value;
-    });
+    const revision = object(input).revision;
+    if (revision !== this.revisions[section]) throw new ConfigConflict();
+    const previous = this.current[section];
+    const value = parseGroup(section, input, previous);
+    if ("instructions" in value && value.instructions === defaultAssistantInstructions(active.agentName)) {
+      value.instructions = "";
+    }
+    if (section === "skills") await requireDirectory((value as GroupSettings["skills"]).directory, "Skill 目录");
+    if (section === "workspace") await validateWorkspace(value as GroupSettings["workspace"]);
+    await this.persist(section, value, revision);
+    Object.assign(this.current, { [section]: value });
+    this.revisions[section]++;
   }
 
   /** 用表单草稿测试模型连接，不持久化草稿。 */
   async testModel(input: unknown, active: Config, request: typeof fetch = fetch) {
-    const draft = parseModel({ ...object(input), enabled: true }, this.file.current.model ?? active.pi);
+    const draft = parseModel({ ...object(input), enabled: true }, this.current.model ?? active.pi);
     return testModelConnection(draft, request);
   }
 }

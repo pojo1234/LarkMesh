@@ -27,7 +27,7 @@ export async function saveAttachments(root: string, files: IncomingFile[]): Prom
 /** 仅向已配置的转写接口提交语音。 */
 export async function transcribeAttachment(filename: string, data: Buffer, settings?: Config["transcription"]): Promise<string> {
   const url = settings?.url;
-  if (!url) throw new Error("语音转写未配置 LARKMESH_TRANSCRIPTION_URL");
+  if (!url) throw new Error("请在管理后台配置语音转写地址");
   if (data.length > 10 * 1024 * 1024) throw new Error("语音不能超过 10 MB");
   const form = new FormData();
   form.set("file", new Blob([Uint8Array.from(data)]), basename(filename));

@@ -1,5 +1,5 @@
 /** 启动入口负责装配依赖、按配置启停渠道并管理 HTTP 服务生命周期。 */
-import { BotSettingsStore, applyBotSettings, describeBotSettings, parseBotSettings, settingsFor } from "./admin/bot-settings.js";
+import { describeBotSettings, parseBotSettings, settingsFor } from "./admin/bot-settings.js";
 import { createShutdown } from "./shutdown.js";
 import { createAdminHandler } from "./admin/http.js";
 import { AdminStore } from "./admin/store.js";
@@ -10,8 +10,9 @@ import { ChannelLifecycle } from "./channels/lifecycle.js";
 import { createServer, type ServerResponse } from "node:http";
 import { PiAgent } from "./agent/pi.js";
 import { DisabledAgent } from "./agent/runtime.js";
-import { resolve } from "node:path";
-import { ServiceSettingsStore, validateWorkspace } from "./admin/service-settings.js";
+import { ConfigService } from "./config-service.js";
+import { loadEnvConfig } from "./config.js";
+import { validateWorkspace } from "./admin/service-settings.js";
 import { createDatabase, verifyDatabase } from "./database.js";
 import { PostgresConversationStore } from "./conversation/repository.js";
 import { FeishuGateway } from "./channels/feishu/client.js";
@@ -27,24 +28,14 @@ import { initDataPaths, sameSettings } from "./storage.js";
 import { PostgresEventClaimStore } from "./conversation/claims.js";
 import { WecomGateway } from "./channels/wecom/client.js";
 
-// 加载配置
-const services = await ServiceSettingsStore.open(resolve(process.env.LARKMESH_DATA_DIR ?? ".data"));
-const config = services.load(process.env);
-if (config.workspace) await validateWorkspace(config.workspace);
-const database = createDatabase(config.databaseUrl, config.databaseSslMode);
+const env = loadEnvConfig(process.env);
+const database = createDatabase(env.databaseUrl, env.databaseSslMode);
 await verifyDatabase(database);
+const settings = await ConfigService.load(database, env);
+const { config, services } = settings;
+if (config.workspace) await validateWorkspace(config.workspace);
+const paths = await initDataPaths(env.dataDir);
 const adminStore = new AdminStore(database);
-let policy = await adminStore.loadPolicy().catch((error: { code?: string }) => {
-  if (error.code !== "42P01") throw error;
-  console.warn("管理后台未初始化，请执行 004_create_admin_console.sql 后重启");
-  return undefined;
-});
-const paths = await initDataPaths(config.dataDir);
-const botSettings = await BotSettingsStore.open(paths.root);
-for (const channel of channels) {
-  const saved = botSettings.get(channel);
-  if (saved) applyBotSettings(config, channel, saved);
-}
 
 /** 运行时开关只有在机器人凭据完整时才生效。 */
 function configured(channel: ChannelPlatform): boolean {
@@ -52,18 +43,18 @@ function configured(channel: ChannelPlatform): boolean {
   return Boolean(id && secret);
 }
 
-/** 凭据完整时优先使用后台开关，否则沿用环境配置。 */
+/** 凭据与渠道开关都满足时才能建连。 */
 const enabled = (channel: ChannelPlatform, ready = configured(channel)) => ready &&
-  (policy?.settings[channel].enabled ?? config[channel].enabled);
+  config[channel].enabled;
 /** 先判断渠道是否可用，再按来源检查访问策略。 */
 const access = (source: AccessSource) =>
-  enabled(source.platform) && (!policy || accessFor(policy.settings, source));
+  enabled(source.platform) && accessFor(settings.snapshot().settings, source);
 const connections = new ChannelLifecycle<{
   feishu: FeishuGateway;
   wecom: WecomGateway;
   dingtalk: DingtalkGateway;
 }>((channel) => console.error("渠道连接启动或关闭失败", { channel }));
-const recordActivity = policy ? adminStore.record.bind(adminStore) : undefined;
+const recordActivity = adminStore.record.bind(adminStore);
 const conversations = new PostgresConversationStore(database);
 const scheduledStore = new PostgresScheduledStore(database);
 const events = new PostgresEventClaimStore(database);
@@ -182,19 +173,18 @@ const json = (response: ServerResponse, status: number, body: unknown): void => 
 };
 
 const admin = createAdminHandler({
-  available: policy !== undefined,
+  chat: agent instanceof PiAgent ? (input, signal, send) => agent.debugChat(input, signal, send, memory) : undefined,
   canEnable: configured,
   botSettings: {
-    describe: (channel) => describeBotSettings(config, channel, Boolean(botSettings.get(channel))),
+    describe: (channel) => describeBotSettings(config, channel, settings.version(channel)),
     /** 凭据变化时先关闭旧连接，避免旧回调继续使用新配置。 */
     async save(channel, input) {
-      const next = await botSettings.update(channel, (saved) =>
-        parseBotSettings(channel, input, saved ?? settingsFor(config, channel)));
+      const next = parseBotSettings(channel, input, settingsFor(config, channel));
       const changed = !sameSettings(settingsFor(config, channel), next);
-      applyBotSettings(config, channel, next);
+      await settings.saveBot(channel, next, input.revision);
       if (changed) disableChannel(channel);
       reconcileChannels();
-      return describeBotSettings(config, channel, true);
+      return describeBotSettings(config, channel, settings.version(channel));
     },
   },
   serviceSettings: {
@@ -202,16 +192,14 @@ const admin = createAdminHandler({
     save: (section, input) => services.save(section, input, config),
     testModel: (input) => services.testModel(input, config),
   },
-  store: adminStore,
+  store: {
+    savePolicy: settings.savePolicy.bind(settings), record: recordActivity,
+    activity: adminStore.activity.bind(adminStore), jobRuns: adminStore.jobRuns.bind(adminStore),
+  },
   jobs: scheduledStore,
   service: scheduledJobs,
-  snapshot: () => policy!,
-  apply: (snapshot) => {
-    if (!policy || snapshot.revision > policy.revision) {
-      policy = snapshot;
-      reconcileChannels();
-    }
-  },
+  snapshot: () => settings.snapshot(),
+  apply: reconcileChannels,
   runtime: () => ({
     agentName: config.agentName,
     channels: channels.map(channelStatus),

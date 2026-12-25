@@ -6,24 +6,42 @@ const feedback = byId("feedback");
 const theme = byId("theme");
 const themeKey = "larkmesh.admin.theme";
 
-/** 应用用户选择的主题。 */
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(value) {
-  const next = value === "dark" ? "dark" : "light";
-  document.documentElement.dataset.theme = next;
-  theme.value = next;
+  const mode = ["light", "dark"].includes(value) ? value : "auto";
+  document.documentElement.dataset.theme = mode === "auto" ? (systemTheme.matches ? "dark" : "light") : mode;
+  for (const button of theme.children) button.setAttribute("aria-pressed", String(button.dataset.theme === mode));
+  theme.dataset.mode = mode;
 }
-
 try { applyTheme(localStorage.getItem(themeKey)); }
-catch { applyTheme("light"); }
-theme.addEventListener("change", () => {
-  applyTheme(theme.value);
-  try { localStorage.setItem(themeKey, theme.value); }
-  catch { /* 存储不可用时，当前页面仍可切换主题。 */ }
+catch { applyTheme("auto"); }
+systemTheme.addEventListener("change", () => applyTheme(theme.dataset.mode));
+theme.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  applyTheme(button.dataset.theme);
+  try { localStorage.setItem(themeKey, theme.dataset.mode); } catch { /* 仅本页生效 */ }
 });
+for (const link of document.querySelectorAll("nav a")) {
+  link.title = link.textContent;
+  link.setAttribute("aria-label", link.textContent);
+}
+byId("collapse").onclick = function () {
+  const closed = byId("console").classList.toggle("collapsed");
+  this.title = closed ? "展开侧栏" : "折叠侧栏";
+  this.setAttribute("aria-label", this.title);
+};
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+// 平台图标取自各自官网 favicon，离线加载。
+function logo(id) {
+  return Object.hasOwn(names, id) ? `<img class="logo" src="/admin/${id}.ico" alt="">` : "";
+}
 const names = { feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" };
 const modes = { open: "开放", restricted: "白名单" };
 const serviceNames = { model: "模型", transcription: "语音转写", skills: "Skill", workspace: "Workspace", assistant: "助手设定" };
-const namesFor = { services: ["服务配置", "管理助手设定、模型、语音转写和本地目录。"], channels: ["渠道状态", "查看连接状态、模型配置和各渠道的消息接入模式。"],
+const namesFor = { chat: ["对话调试", "使用当前模型和助手设定，不向真实渠道发送消息。"], services: ["服务配置", "管理助手设定、模型、语音转写和本地目录。"], channels: ["渠道状态", "查看连接状态、模型配置和各渠道的消息接入模式。"],
   access: ["访问权限", "按渠道设置允许使用机器人的用户和会话。"],
   jobs: ["定时任务", "查看原会话、任务状态以及最近执行结果。"],
   activity: ["运行记录", "按渠道、类型和状态筛选最近 100 条记录。"] };
@@ -60,7 +78,10 @@ function stateBadge(state) {
     : ["failed", "denied"].includes(state) ? "bad" : ["connecting", "reconnecting", "running"].includes(state) ? "warn" : "");
 }
 /** 在当前页面显示操作成功或失败提示。 */
+let toastTimer;
 function showFeedback(message = "", error = false) {
+  clearTimeout(toastTimer);
+  if (message && !error) toastTimer = setTimeout(() => showFeedback(), 3500);
   feedback.textContent = message;
   feedback.classList.toggle("error", error);
 }
@@ -77,7 +98,7 @@ async function api(route, options = {}) {
 }
 /** 渲染带标题和空状态的可访问表格。 */
 function table(headers, rows, empty, label = "数据表格", variant = "") {
-  if (!rows.length) return `<p class="empty">${esc(empty)}</p>`;
+  if (!rows.length) return `<p class="empty">${icon("inbox")}${esc(empty)}</p>`;
   return `<div class="table-wrap ${variant}" role="region" aria-label="${esc(label)}" tabindex="0"><table><thead><tr>${headers.map((header) => `<th scope="col">${esc(header)}</th>`).join("")}</tr></thead>
     <tbody>${rows.map((row) => `<tr>${row}</tr>`).join("")}</tbody></table></div>`;
 }
@@ -92,32 +113,34 @@ function channelsPage() {
   const connected = enabled.filter(({ state }) => ["connected", "ready"].includes(state));
   const model = runtime.model;
   content.innerHTML = `<div class="metrics">
-    <div class="metric"><span class="muted">已连接渠道</span><strong>${connected.length} / ${enabled.length}</strong></div>
-    <div class="metric"><span class="muted">调度器</span><strong>${runtime.scheduler ? "运行中" : "未启用"}</strong></div>
-    <div class="metric"><span class="muted">默认模型</span><strong>${model.enabled ? esc(model.modelId || model.provider) : "未启用"}</strong></div>
+    <div class="metric">${icon("network")}<span class="muted">已连接渠道</span><strong>${connected.length} / ${enabled.length}</strong></div>
+    <div class="metric">${icon("server")}<span class="muted">调度器</span><strong>${runtime.scheduler ? "运行中" : "未启用"}</strong></div>
+    <div class="metric">${icon("box")}<span class="muted">默认模型</span><strong>${model.enabled ? esc(model.modelId || model.provider) : "未启用"}</strong></div>
   </div>` + panel("渠道连接", table(["渠道", "长连接", "接入模式", "操作"], runtime.channels.map((channel) => {
     const mode = policy.settings[channel.id].mode;
-    return `<td><strong>${esc(names[channel.id])}</strong>${channel.cards ? '<div class="helper">AI 卡片已配置</div>' : ""}</td>
+    return `<td>${logo(channel.id)}<strong>${esc(names[channel.id])}</strong>${channel.cards ? '<div class="helper">AI 卡片已配置</div>' : ""}</td>
       <td class="compact">${channel.configured ? channel.enabled ? stateBadge(channel.state) : badge("已关闭") : badge("未配置")}</td>
-      <td>${badge(modes[mode])}</td>
+      <td><button class="link" data-access="${channel.id}" title="编辑访问权限">${esc(modes[mode])}</button></td>
       <td><div class="actions channel-actions">
         <button type="button" class="switch" role="switch" aria-checked="${channel.enabled}" aria-label="启用${esc(names[channel.id])}渠道" data-mode="${esc(channel.id)}" ${channel.configured ? "" : 'disabled'}><span aria-hidden="true"></span></button>
         <button type="button" data-bot-config="${esc(channel.id)}" aria-label="配置机器人（${esc(names[channel.id])}）">配置机器人</button>
       </div></td>`;
-  }), "暂无渠道。", "渠道连接", "channel-table"), '<span class="helper">保存凭据后可开启渠道</span>')
-  + panel("模型配置", `<div class="panel-body field-grid"><div><strong>提供方</strong><p class="muted">${model.enabled ? esc(model.provider) : "未启用"}</p></div>
-      <div><strong>思考级别</strong><p class="muted">${model.enabled ? esc(model.thinking) : "—"}</p></div>
+  }), "暂无渠道。", "渠道连接", "channel-table"), '<span class="helper">点击接入模式可设置权限</span>')
+  + panel("模型配置", `<div class="panel-body model-grid"><div><strong>提供方</strong><p class="muted">${model.enabled ? esc(model.provider) : "未启用"}</p></div>
+      <div><strong>思考级别</strong><p class="muted">${model.enabled ? esc(({ low: "低", medium: "中", high: "高" })[model.thinking] || model.thinking) : "—"}</p></div>
       <div><strong>视觉能力</strong><p class="muted">${model.enabled && model.vision ? "已启用" : "未启用"}</p></div>
-      <div><strong>配置来源</strong><p class="muted"><a href="#services">查看和编辑模型配置</a></p></div></div>`);
+      </div>`, '<a class="edit-model" href="#services">编辑配置 →</a>');
 }
 /** 渲染各渠道的用户与会话白名单。 */
 function accessPage() {
   const entry = policy.settings[selectedChannel];
   content.innerHTML = `<div class="tabs" aria-label="选择渠道">${Object.entries(names).map(([id, name]) =>
-    `<button data-channel-tab="${id}" aria-pressed="${id === selectedChannel}">${esc(name)}</button>`).join("")}</div>
+    `<button data-channel-tab="${id}" aria-pressed="${id === selectedChannel}">${logo(id)}${esc(name)}</button>`).join("")}</div>
     <form id="policy-form">${panel("接入范围", `<div class="panel-body field">
       <div class="field"><label for="mode">接入模式</label><select id="mode" name="mode">${Object.entries(modes).map(([id, label]) =>
         `<option value="${id}" ${id === entry.mode ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></div>
+      <input type="search" id="find-id" aria-label="查找白名单 ID" placeholder="在两份名单中查找 ID">
+      <span class="helper" id="matches" role="status"></span>
       <div class="field-grid">
         <div class="field"><label for="users">允许的用户 ID</label><textarea id="users" name="users" rows="4" placeholder="每行一个用户 ID">${esc(entry.users.join("\n"))}</textarea></div>
         <div class="field"><label for="chats">允许的会话 ID</label><textarea id="chats" name="chats" rows="4" placeholder="每行一个会话 ID">${esc(entry.chats.join("\n"))}</textarea></div>
@@ -136,7 +159,8 @@ function jobsPage() {
   const rows = visibleJobs.map((job) => {
     const paused = runtime.channels.some((channel) => channel.id === job.delivery.channel && !channel.enabled);
     return `<td class="wide"><strong>${esc(job.name)}</strong><div class="helper">${esc(schedule(job.schedule))}</div></td>
-      <td class="wide">${esc(names[job.delivery.channel] || job.delivery.channel)}<div class="helper">${esc(job.delivery.chatId)}</div></td>
+      <td>${logo(job.delivery.channel)}${esc(names[job.delivery.channel] || job.delivery.channel)}
+        <div class="helper" title="${esc(job.delivery.chatId)}">${esc(shortId(job.delivery.chatId))}</div></td>
       <td class="compact">${paused ? badge("渠道暂停", "warn") : job.enabled ? badge("已启用", "good") : badge("已停用")}</td>
       <td class="compact">${job.enabled ? esc(date(job.nextRunAt)) : "—"}</td>
       <td><div class="actions"><button data-job-detail="${esc(job.id)}">详情</button>
@@ -144,12 +168,58 @@ function jobsPage() {
         <button data-job="${esc(job.id)}" data-action="run_now" ${paused ? "disabled" : ""}>立即运行</button></div></td>`;
   });
   content.innerHTML = panel("任务列表", table(["任务", "原会话", "状态", "下次执行", "操作"], rows,
-    "还没有定时任务。可以在已接入的机器人会话中创建。", "定时任务"), `<span class="helper">${visibleJobs.length} 项任务</span>`);
+    "还没有定时任务。可以在已接入的机器人会话中创建。", "定时任务", "jobs"), `<span class="helper">${visibleJobs.length} 项任务</span>`);
 }
 /** 筛选栏和服务配置共用下拉选项，值与标签都按文本转义。 */
 function options(values, active) {
   return Object.entries(values).map(([value, label]) =>
     `<option value="${esc(value)}" ${value === active ? "selected" : ""}>${esc(label)}</option>`).join("");
+}
+
+function shortId(id) {
+  return id?.length > 16 ? id.slice(0, 8) + "…" + id.slice(-5) : id;
+}
+function duration(ms) {
+  if (ms == null) return "—";
+  return ms < 1000 ? `${ms} ms` : ms < 60000 ? `${+(ms / 1000).toFixed(2)} s` : `${Math.floor(ms / 60000)} min ${Math.floor(ms / 1000) % 60} s`;
+}
+function identifier(value) {
+  if (!value) return "<span>—</span>";
+  return `<button type="button" class="copy" title="复制 ${esc(value)}" data-copy="${esc(value)}"><code>${esc(value)}</code>${icon("copy")}</button>`;
+}
+// 仅对筛选返回的样本分桶，不将截断的记录当作全量统计。
+function timeline(items) {
+  if (items.length < 2) return "";
+  const start = Date.parse(items.at(-1).occurredAt);
+  const end = Date.parse(items[0].occurredAt);
+  if (!(end > start)) return "";
+  const bins = Array.from({ length: 60 }, () => ({ total: 0, bad: 0 }));
+  const step = (end - start) / bins.length;
+  for (const item of items) {
+    const bin = bins[Math.min(59, Math.floor((Date.parse(item.occurredAt) - start) / step))];
+    bin.total++;
+    if (item.status !== "completed") bin.bad++;
+  }
+  const scale = 42 / Math.max(...bins.map(bin => bin.total));
+  const bars = bins.map(({ total, bad }, i) => {
+    const h = scale * total;
+    return `<g><title>${date(start + step * i)} 起 · ${total} 条，异常 ${bad} 条</title>
+      <rect x="${i*10}" y="${46-h}" width="6" height="${h || 1}" rx="1"/>
+      <rect class="fault" x="${i*10}" y="${46-h}" width="6" height="${bad*scale}"/></g>`;
+  }).join("");
+  return `<section class="panel trend"><div class="panel-head"><h2>当前结果 · ${items.length} 条</h2><span class="helper">完成　<span>失败或拒绝 ${bins.reduce((n,b) => n+b.bad,0)}</span></span></div>
+    <svg viewBox="0 0 600 48" preserveAspectRatio="none" aria-label="当前筛选结果的时间分布">${bars}</svg>
+    <div class="helper">${date(start)}<span>${date(end)}</span></div></section>`;
+}
+function activityRow(item, i) {
+  const id = item.reference || item.scope || "—";
+  return `<tr><td class="compact">${esc(date(item.occurredAt))}</td>
+    <td class="compact">${logo(item.channel)}${esc(names[item.channel] || "—")}</td>
+    <td>${esc(operations[item.operation] || item.operation)}<div class="helper">${esc(kinds[item.kind] || item.kind)}</div></td>
+    <td><code>${esc(shortId(id))}</code></td>
+    <td>${stateBadge(item.status)}</td><td class="compact">${esc(duration(item.durationMs))}</td>
+    <td><button class="expand" aria-label="展开或收起记录详情" aria-expanded="false" aria-controls="record-${i}">${icon("chevron-down")}</button></td></tr>
+    <tr hidden id="record-${i}"><td colspan="7"><div class="details">会话 ID ${identifier(item.scope)}运行 / 消息 ID ${identifier(item.reference)}耗时 <span>${item.durationMs == null ? "—" : esc(item.durationMs) + " ms"}</span></div></td></tr>`;
 }
 
 /** 加载并渲染当前筛选条件下的活动记录。 */
@@ -163,18 +233,18 @@ async function activityPage(view) {
     <label class="filter-field">状态<select name="status">${options({ "": "全部状态", completed: "完成", failed: "失败", denied: "拒绝" }, filters.status)}</select></label>
     <label class="filter-field filter-search">会话或运行 ID<input type="search" name="search" maxlength="256" value="${esc(filters.search)}"></label>
     <button type="submit" class="primary">筛选记录</button>
-  </form>` + panel("最近操作", table(["时间", "渠道", "类型与操作", "会话与运行 ID", "结果", "耗时"], items.map((item) =>
-    `<td class="compact">${esc(date(item.occurredAt))}</td><td class="compact">${esc(names[item.channel] || "—")}</td>
-    <td class="wide">${esc(kinds[item.kind] || item.kind)}<div class="helper">${esc(operations[item.operation] || item.operation)}</div></td>
-    <td class="wide">${esc(item.scope || "—")}<div class="helper">${esc(item.reference || "")}</div></td>
-    <td>${stateBadge(item.status)}</td><td class="compact">${item.durationMs == null ? "—" : `${esc(item.durationMs)} ms`}</td>`),
-    "没有符合筛选条件的运行记录。", "最近操作"));
+  </form>` + timeline(items) + panel("最近操作", items.length ? `
+    <div class="table-wrap records" tabindex="0"><table><thead><tr>
+    <th>时间</th><th>渠道</th><th>类型与操作</th><th>会话或运行 ID</th><th>结果</th><th>耗时</th><th></th>
+    </tr></thead><tbody>${items.map(activityRow).join("")}</tbody></table></div>` :
+    '<p class="empty">没有符合筛选条件的运行记录。</p>');
 }
 
 /** 解析地址中的页面名，未知页面回到渠道列表。 */
 function page() { const value = location.hash.slice(1); return Object.hasOwn(namesFor, value) ? value : "channels"; }
 /** 加载当前页面所需的数据并更新导航和焦点。 */
 async function loadPage(forceFocus = false) {
+  leaveChat();
   const view = ++loading;
   const current = page();
   byId("title").textContent = namesFor[current][0];
@@ -183,13 +253,17 @@ async function loadPage(forceFocus = false) {
     if (link.hash === `#${current}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (forceFocus) byId("main").focus({ preventScroll: true });
+  if (forceFocus) { window.scrollTo(0, 0); byId("main").focus({ preventScroll: true }); }
   showFeedback();
   content.setAttribute("aria-busy", "true");
-  content.innerHTML = '<p class="empty" role="status">正在加载…</p>';
+  content.innerHTML = '<div class="skeleton" role="status" aria-label="正在加载"></div>';
   byId("refresh").disabled = true;
   try {
-    if (current === "channels") {
+    if (current === "chat") {
+      const [status, snapshot] = await Promise.all([api("runtime"), api("services")]);
+      if (view !== loading) return;
+      showChat(status, snapshot.skills.items);
+    } else if (current === "channels") {
       const [status, snapshot] = await Promise.all([api("runtime"), api("policy")]);
       if (view !== loading) return;
       runtime = status; policy = snapshot; channelsPage();
@@ -248,7 +322,7 @@ function servicesPage() {
   let fields;
   let extra = "";
   if (isAssistant) {
-    fields = `<div class="field">
+    fields = `${serviceInput("name", "助手名称", current.name, { required: true, hint: "修改名称后需重启服务。" })}<div class="field">
       <label for="service-instructions">角色与回答方式</label>
       <textarea id="service-instructions" name="instructions" rows="7" maxlength="${esc(current.maxLength)}"
         aria-describedby="service-instructions-hint">
@@ -292,13 +366,14 @@ ${esc(current.instructions || current.defaultInstructions)}</textarea>
           ${selectedService === "model" ? '<button type="button" id="test-model">测试连接</button>' : ""}
         </div>
         ${isAssistant ? "" : `<p class="helper">保存后重启服务生效。${selectedService === "model" ? "测试连接发送一次短模型请求，不会保存配置。" : ""}</p>`}
-      </div>`, `<div class="actions">${isAssistant ? badge(current.instructions ? "自定义" : "默认设定") : badge(current.source === "console" ? "后台配置" : "环境变量")}${current.restartRequired ? badge("待重启", "warn") : ""}</div>`)}
+      </div>`, `<div class="actions">${isAssistant ? badge(current.instructions ? "自定义" : "默认设定") : badge("数据库配置")}${current.restartRequired ? badge("待重启", "warn") : ""}</div>`)}
     </form>${extra}`;
 }
 /** 将表单字段转换为服务配置请求。 */
 function readServiceForm(form) {
   const fields = new FormData(form);
   const dto = Object.fromEntries(fields);
+  dto.revision = services[form.dataset.section].revision;
   for (const key of ["enabled", "vision", "clearSkills"]) {
     if (form.elements.namedItem(key)) dto[key] = fields.has(key);
   }
@@ -329,14 +404,14 @@ async function openBotSettings(channel) {
   const view = ++botView;
   const dialog = byId("bot-settings");
   const outlet = byId("bot-content");
-  byId("bot-title").textContent = `${names[channel]}机器人配置`;
+  byId("bot-title").innerHTML = `${logo(channel)}${names[channel]}机器人配置`;
   outlet.textContent = "正在加载…";
   dialog.showModal();
   try {
     const saved = await api(`channels/${channel}/credentials`);
     if (!dialog.open || view !== botView) return;
     const fields = botFields[channel];
-    outlet.innerHTML = `<form id="bot-form" class="field" data-channel="${channel}">
+    outlet.innerHTML = `<form id="bot-form" class="field" data-channel="${channel}" data-revision="${saved.revision}">
       <div class="field"><label for="bot-id">${fields.id}</label>
         <input id="bot-id" name="id" value="${esc(saved.id)}" maxlength="256" required spellcheck="false"></div>
       <div class="field"><label for="bot-secret">${fields.secret}</label>
@@ -344,9 +419,11 @@ async function openBotSettings(channel) {
         <p id="bot-secret-help">${saved.hasSecret ? "密钥已配置，留空保留现有密钥。更换机器人 ID 时需要重新填写。" : "请输入机器人密钥。保存后不会显示密钥原文。"}</p></div>
       ${fields.identity ? `<div class="field"><label for="bot-hint">${fields.identity}</label>
         <input id="bot-hint" name="identityHint" value="${esc(saved.identityHint)}" maxlength="256" spellcheck="false"></div>` : ""}
+      ${channel === "feishu" ? `<div class="field"><label for="bot-limit">图片大小上限（字节）</label>
+        <input id="bot-limit" name="maxImageBytes" type="number" min="1" max="20000000" required value="${esc(saved.maxImageBytes)}"></div>` : ""}
       ${channel === "dingtalk" ? `<label><input type="checkbox" name="cardsEnabled" ${saved.cardsEnabled ? "checked" : ""}> 启用 AI 卡片</label>` : ""}
       <p class="error-text" role="alert" tabindex="-1" hidden></p>
-      <div class="actions"><span class="helper">${saved.source === "console" ? "当前使用后台保存的配置" : "当前使用环境变量配置"}</span>
+      <div class="actions"><span class="helper">配置保存在数据库中</span>
         <button type="submit" class="primary">保存机器人配置</button></div>
     </form>`;
   } catch (error) {
@@ -373,6 +450,7 @@ byId("bot-content").addEventListener("submit", async (event) => {
   button.disabled = true;
   try {
     await api(`channels/${channel}/credentials`, { method: "PUT", body: {
+      revision: Number(form.dataset.revision), maxImageBytes: Number(fields.get("maxImageBytes")),
       id: fields.get("id"), secret: fields.get("secret"),
       identityHint: fields.get("identityHint") ?? "", cardsEnabled: fields.has("cardsEnabled"),
     } });
@@ -399,17 +477,20 @@ async function openJob(id) {
   if (!job) return;
   const dialog = byId("job-detail");
   byId("job-title").textContent = job.name;
-  byId("job-content").innerHTML = "<p>正在加载运行记录…</p>";
+  const outlet = byId("job-content");
+  outlet.dataset.job = id;
+  outlet.innerHTML = "<p>正在加载运行记录…</p>";
   dialog.showModal();
   try {
     const runs = await api(`jobs/${encodeURIComponent(id)}/runs`);
-    if (!dialog.open) return;
-    byId("job-content").innerHTML = `<p class="muted">${esc(job.delivery.scope)} · 创建者 ${esc(job.creatorOpenId)}</p>
-      <pre>${esc(job.instruction)}</pre>` + table(["计划时间", "运行 ID", "状态", "投递数"], runs.map((run) =>
+    if (!dialog.open || outlet.dataset.job !== id) return;
+    outlet.innerHTML = `<p class="muted">${esc(job.delivery.scope)} · 创建者 ${esc(job.creatorOpenId)}</p>
+      <p class="muted">原会话 ID · ${esc(job.delivery.chatId)}</p>
+      <pre>${esc(job.instruction)}</pre><h2>执行历史</h2>` + table(["计划时间", "运行 ID", "状态", "投递数"], runs.map((run) =>
       `<td class="compact">${esc(date(run.scheduledAt))}</td><td class="wide">${esc(run.id)}</td>
       <td>${stateBadge(run.status)}${run.error ? `<div class="helper">${esc(run.error)}</div>` : ""}</td><td>${esc(run.deliveries)}</td>`), "还没有执行记录。");
   } catch (error) {
-    byId("job-content").textContent = error.message;
+    if (outlet.dataset.job === id) outlet.textContent = error.message;
   }
 }
 
@@ -435,8 +516,22 @@ byId("refresh").addEventListener("click", async () => { await loadPage(); byId("
 window.addEventListener("hashchange", () => loadPage(true));
 
 content.addEventListener("click", async (event) => {
-  const button = event.target.closest("button");
+  if (event.target.closest(".edit-model")) selectedService = "model";
+  const button = event.target.closest("button") || event.target.closest("tr")?.querySelector(".expand");
   if (!button) return;
+  if (button.matches(".expand")) {
+    const row = byId(button.getAttribute("aria-controls"));
+    row.hidden = !row.hidden;
+    button.setAttribute("aria-expanded", String(!row.hidden));
+    return;
+  }
+  if (button.dataset.copy) {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      showFeedback("已复制 ID");
+    } catch { showFeedback("复制失败，请手动选择 ID。", true); }
+    return;
+  }
   const { access, botConfig, mode, channelTab, jobDetail, job, action, serviceTab } = button.dataset;
   try {
     if (serviceTab) {
@@ -491,6 +586,19 @@ content.addEventListener("click", async (event) => {
   } catch (error) { showFeedback(error.message, true); }
   finally { button.disabled = false; }
 });
+// 搜索只更新命中预览，保存时仍提交完整名单。
+content.addEventListener("input", () => {
+  const find = byId("find-id");
+  if (!find) return;
+  const query = find.value.trim().toLowerCase();
+  byId("matches").textContent = query ? ["users", "chats"].map((key) => {
+    const matches = byId(key).value.split(/[\s,，]+/).filter(id => id.toLowerCase().includes(query));
+    return `${key === "users" ? "用户" : "会话"} ${matches.length} 项 ${matches.slice(0, 3).join("、")}`;
+  }).join(" · ") : "";
+});
+content.addEventListener("keydown", event => {
+  if (event.target.id === "find-id" && event.key === "Enter") event.preventDefault();
+});
 content.addEventListener("submit", async (event) => {
   const form = event.target;
   if (form.matches("#service-form")) {
@@ -509,7 +617,7 @@ content.addEventListener("submit", async (event) => {
       if (!form.isConnected) return;
       services = snapshot;
       servicesPage();
-      serviceFeedback(byId("service-feedback"), section === "assistant" ? "已保存，下一轮对话生效。" : "已保存。重启服务后生效。");
+      serviceFeedback(byId("service-feedback"), section === "assistant" ? "提示词下一轮生效，名称变更需重启。" : "已保存。重启服务后生效。");
       restoreAction("#service-save");
     } catch (error) {
       serviceFeedback(output, error.message, true);
@@ -542,6 +650,57 @@ content.addEventListener("submit", async (event) => {
     restoreAction("#policy-form button[type=submit]");
   } catch (error) { showFeedback(error.message, true); }
   finally { button.disabled = false; }
+});
+
+// 快捷跳转复用页面路由和服务页签，避免重复加载当前表单。
+const palette = byId("palette");
+const search = palette.querySelector("input");
+const results = byId("results");
+const destinations = [
+  ...Array.from(document.querySelectorAll("nav a"), a => [a.textContent, a.hash]),
+  ...Object.entries(serviceNames).map(([id, name]) => [`服务配置 / ${name}`, "#services", id]),
+];
+function listDestinations() {
+  results.replaceChildren();
+  for (const [label, hash, section] of destinations) {
+    if (!label.toLowerCase().includes(search.value.trim().toLowerCase())) continue;
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => {
+      palette.close();
+      const changed = section && selectedService !== section;
+      if (section) selectedService = section;
+      if (page() !== hash.slice(1)) location.hash = hash;
+      else if (changed) void loadPage(true);
+    };
+    results.append(button);
+  }
+  if (!results.childElementCount) results.textContent = "没有匹配的页面";
+}
+search.oninput = listDestinations;
+byId("jump").onclick = () => {
+  search.value = "";
+  listDestinations();
+  palette.showModal();
+};
+if (!/Mac|iPhone|iPad/.test(navigator.platform)) byId("jump").querySelector("kbd").textContent = "Ctrl K";
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) {
+    event.preventDefault();
+    byId("jump").click();
+  }
+});
+palette.onkeydown = (event) => {
+  if (event.key === "Enter" && event.target === search) results.firstElementChild?.click();
+  if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const controls = [search, ...results.children];
+  controls[(controls.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1) + controls.length) % controls.length].focus();
+};
+palette.addEventListener("click", event => {
+  if (event.target !== palette) return;
+  const box = palette.getBoundingClientRect();
+  if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) palette.close();
 });
 
 void loadPage();
