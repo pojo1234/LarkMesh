@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { conversationStore, eventStore, scheduledStore } from "./support/stores.js";
 import { normalizeFeishuMessage } from "../src/channels/feishu/events.js";
-import { DisabledAgent, type AgentRuntime } from "../src/agent/runtime.js";
+import { DisabledAgent, type AgentRuntime, type AgentTurnRequest } from "../src/agent/runtime.js";
 import type { Channel, IncomingMessage } from "../src/channels/channel.js";
 import { MessageService } from "../src/conversation/service.js";
 import { initDataPaths } from "../src/storage.js";
@@ -190,10 +190,79 @@ test("loads at most ten quoted messages and stops following the parent chain", a
     await service.handle({ ...message("quote-current", "总结引用内容"), parentId: "om_1" });
     assert.deepEqual(fetched, Array.from({ length: 10 }, (_, index) => `om_${index + 1}`));
     assert.match(prompt, /引用第10层/);
+    assert.match(prompt, /<quoted_message [^>]*relation="direct"[^>]*>\n引用第1层/);
+    assert.match(prompt, /<quoted_message [^>]*relation="ancestor"[^>]*>\n引用第2层/);
     assert.doesNotMatch(prompt, /引用第11层/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("话题直接引用只带目标附件，不把话题根当作第二条引用，也不跨线程读取", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-thread-"));
+  const turns: AgentTurnRequest[] = [];
+  const downloads: string[] = [];
+  const fetched: string[] = [];
+  try {
+    const service = createService(await initDataPaths(root), {
+      async run(request) { turns.push(request); return { text: "ok" }; },
+    }, {
+      async getChatMode() { return "topic"; },
+      async reply() {},
+      async getMessage(id) {
+        fetched.push(id);
+        return normalizeFeishuMessage({
+          chat_id: "oc_group", thread_id: id === "other" ? "t2" : "t1",
+          message_id: id, parent_id: id === "root" ? undefined : "root", msg_type: "post",
+          body: { content: JSON.stringify({
+            content: [[{ tag: "text", text: id === "target" ? "甜瓜492" : "石榴813" }]],
+            files: [{ file_key: "resource", file_name: "样本.csv" }],
+          }) },
+        });
+      },
+      async downloadAttachment(id, key) {
+        downloads.push(id + "/" + key);
+        return { data: Buffer.from("value\n1") };
+      },
+    });
+    for (const parentId of ["target", "other", "root"]) {
+      await service.handle({ ...message("ask-" + parentId, "这条消息的代号？"), parentId, rootId: "root", threadId: "t1" });
+    }
+    assert.deepEqual(fetched, ["target", "other", "root"]);
+    assert.deepEqual(downloads, ["target/resource", "root/resource"]);
+    assert.equal(turns[0]?.attachments?.[0]?.quoted, true);
+    assert.match(turns[0]!.prompt, /甜瓜492/);
+    assert.doesNotMatch(turns[0]!.prompt, /<chat_attachments count="0"/);
+    assert.doesNotMatch(turns[0]!.prompt, /石榴813|resource/);
+    assert.doesNotMatch(turns[1]!.prompt, /石榴813/);
+    assert.match(turns[1]!.prompt, /<chat_attachments count="0"/);
+    assert.match(turns[2]!.prompt, /石榴813/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("飞书 post 纯附件不会被空消息过滤，多文件保序，读取失败不交给模型猜测", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larkmesh-post-"));
+  const turns: AgentTurnRequest[] = [];
+  const errors: string[] = [];
+  try {
+    const service = createService(await initDataPaths(root), {
+      async run(request) { turns.push(request); return { text: "ok" }; },
+    }, {
+      async reply(_, result) { if (result.kind === "error") errors.push(result.text); },
+      async downloadAttachment(id, key) {
+        if (key === "bad") throw new Error("sensitive-api-detail");
+        return { data: Buffer.from(id + key) };
+      },
+    });
+    const files = [{ key: "a", name: "a.png" }, { key: "b", name: "b.csv" }];
+    await service.handle({ ...message("post", ""), messageType: "post", files });
+    await service.handle({ ...message("fail", "总结"), messageType: "post", files: [{ key: "bad" }] });
+    assert.equal(turns.length, 1);
+    assert.deepEqual(turns[0]?.attachments?.map(f => [f.name, f.data.toString(), f.quoted]),
+      [["a.png", "posta", false], ["b.csv", "postb", false]]);
+    assert.match(errors[0]!, /附件/);
+    assert.doesNotMatch(errors[0]!, /sensitive-api-detail/);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("reads a directly quoted Feishu CSV using the parent resource key", async () => {

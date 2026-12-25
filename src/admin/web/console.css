@@ -363,3 +363,31 @@ tbody tr:hover { background: var(--surface-muted); }
   .trend .panel-head { flex-wrap: wrap; }
   .trend .helper { font-size: 11px; }
 }
+
+/* 说明可由指针、键盘焦点和触屏打开。 */
+.hint-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.hint-button { position: relative; padding: 0; min-width: 22px; min-height: 22px; border: 0; color: var(--secondary); background: transparent; font: 16px/1 system-ui; }
+.hint-button:hover, .hint-button:focus { color: var(--accent); }
+.hint-button span { display: none; position: absolute; z-index: 5; top: calc(100% + 6px); left: -72px; width: min(260px,68vw); white-space: normal; background: var(--text); color: var(--surface); font: 13px/1.65 system-ui; text-align: left; padding: 10px 13px; border-radius: 8px; box-shadow: var(--shadow); }
+.hint-button:is(:hover,:focus) span { display: block; }
+.setup-guide, .workspace-summary { padding: 15px 17px; border-radius: 10px; background: var(--accent-fill); }
+.setup-guide p { margin: 6px 0; }
+.setup-guide a { font-size: 13px; margin-right: 14px; font-weight: 600; }
+#bot-form .feedback { margin: 0; }
+.workspace-summary, .grant { display: flex; align-items: center; gap: 14px; }
+.workspace-summary { margin-bottom: 20px; }
+.workspace-summary .icon { color: var(--accent); width: 24px; height: 24px; }
+.workspace-summary div, .grant div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.workspace-summary code { display: block; margin-top: 4px; color: var(--text); font-size: 13px; }
+#service-form[data-section=workspace] .field-grid { align-items: end; margin-block: 14px; }
+#service-form[data-section=workspace] .hint-row:has(.check-label) { margin: 0 0 2px; }
+#mode-note.danger { color: var(--red); }
+#grant-path { flex: 1 1 200px; }
+#grant-list .panel-body { padding-bottom: 0; }
+.grant { padding: 11px 0; border-bottom: 1px solid var(--border); }
+.grant .actions { justify-content: end; }
+@media (max-width: 760px) {
+  .hint-button span { position: fixed; inset: auto 16px 90px; width: auto; }
+  .grant { flex-wrap: wrap; }
+  .grant .actions { flex-basis: 100%; }
+}

@@ -1,7 +1,7 @@
 /** 为当前消息准备记忆、附件、引用与按需读取的会话历史。 */
 import type { Config } from "../config.js";
 import type { ConversationHistoryReader, IncomingFile } from "../agent/runtime.js";
-import { conversationPolicy, scopeKind, topicId, type Channel, type HistoryMessage, type IncomingMessage } from "../channels/channel.js";
+import { conversationPolicy, scopeKind, topicId, type Channel, type HistoryMessage, type IncomingMessage, type MessageFile } from "../channels/channel.js";
 import { formatMemory, type MemoryStore } from "../memory/store.js";
 import type { ScheduledRepository } from "../scheduled/store.js";
 import { transcribeAttachment } from "./attachments.js";
@@ -45,8 +45,12 @@ export class MessageContext {
     }
     const keys = message.imageKeys ?? [];
     if (messageType === "image" && !keys.length) throw new InputError("图片消息缺少 image_key");
+    if (keys.length > 6) throw new InputError("单条消息最多分析 6 张图片");
+    if (message.files?.length) {
+      await this.downloadFiles(attachments, messageId, message.files, false);
+      userText ||= "请处理附件。";
+    }
     if (keys.length) {
-      if (keys.length > 6) throw new InputError("单条消息最多分析 6 张图片");
       for (const key of keys) {
         if (!key) throw new InputError("图片消息缺少 image_key");
         await this.image(attachments, messageId, key);
@@ -58,11 +62,24 @@ export class MessageContext {
     const quoteBlock = message.quote
       ? await this.inlineQuoteContext(message, attachments)
       : await this.quotedContext(message, attachments, scope);
-    const contextBlocks = [memoryBlock, quoteBlock].filter(Boolean).join("\n\n");
+    // 文件清单由运行时在落盘后加入。显式标记空清单，避免把上轮路径当作本轮附件。
+    const emptyFiles = this.channel.platform === "feishu" && !attachments.length ? '<chat_attachments count="0" />' : "";
+    const contextBlocks = [memoryBlock, quoteBlock, emptyFiles].filter(Boolean).join("\n\n");
     const prompt = userText.startsWith("/skill:")
       ? `${userText} \n\n${contextBlocks}`
       : `${contextBlocks}\n\n用户消息：${userText || "请结合我引用的消息回答。"}`;
     return { prompt, attachments, history: this.historyReader(message, scope) };
+  }
+
+  /** 不把下载鉴权错误或文件键暴露到聊天里，也不拿缺件的输入继续问答。 */
+  private async downloadFiles(files: IncomingFile[], id: string, resources: MessageFile[], quoted: boolean) {
+    try {
+      for (const { key, name } of resources) await this.attachment(files, id, key, name, "file", quoted);
+    } catch {
+      throw new InputError(quoted
+        ? "引用附件读取失败，请确认文件可访问且格式和大小受支持后重新上传。"
+        : "附件读取失败，请确认文件可访问且格式和大小受支持后重新上传。");
+    }
   }
 
   /** 只注入相关共享记忆，不包含原始会话标识。 */
@@ -126,13 +143,17 @@ export class MessageContext {
 
     const quoted: string[] = [];
     const seen = new Set<string>();
+    const topic = scopeKind(scope) === "topic";
     let messageId: string | undefined = message.parentId;
     for (let depth = 0; messageId && depth < MAX_QUOTE_DEPTH && !seen.has(messageId); depth += 1) {
+      // 话题内普通回帖也指向根消息。只有用户直接回复根消息时才把它作为引用。
+      if (topic && depth > 0 && messageId === message.rootId) break;
+      const relation = depth === 0 ? "direct" : "ancestor";
       seen.add(messageId);
       const run = await this.scheduled.readDeliveredRun(this.channel.platform, messageId, scope);
       if (run) {
         quoted.push([
-          `<quoted_scheduled_result message_id="${promptText(messageId)}" job_id="${promptText(run.jobId)}" run_id="${promptText(run.id)}">`,
+          `<quoted_scheduled_result relation="${relation}" message_id="${promptText(messageId)}" job_id="${promptText(run.jobId)}" run_id="${promptText(run.id)}">`,
           promptText(run.result ?? run.error ?? "[定时任务结果不可用]"),
           "</quoted_scheduled_result>",
         ].join("\n"));
@@ -147,20 +168,22 @@ export class MessageContext {
         break;
       }
       if (!item || item.deleted || (item.chatId && item.chatId !== message.chatId)) break;
+      if (topic && item.threadId && message.threadId && item.threadId !== message.threadId) break;
 
       const imageLabel = await this.quotedImages(attachments, item.messageId, item.imageKeys);
       // 只下载直接引用的文件，避免沿引用链批量拉取历史附件。
       let attachmentText = "";
-      if (depth === 0 && item.messageType === "file") {
-        try {
-          attachmentText = await this.attachment(attachments, item.messageId, item.attachmentKey, item.attachmentName, "file", true);
-        } catch {
-          throw new InputError("引用附件读取失败，请确认文件可访问且格式和大小受支持后重新上传。");
+      if (depth === 0) {
+        const resources = item.messageType === "file"
+          ? [{ key: item.attachmentKey ?? "", name: item.attachmentName }] : item.files;
+        if (resources?.length) {
+          await this.downloadFiles(attachments, item.messageId, resources, true);
+          attachmentText = "[引用附件]";
         }
       }
       const body = [item.text, imageLabel, attachmentText].filter(Boolean).join("\n");
       quoted.push([
-        `<quoted_message message_id="${promptText(item.messageId)}" sender="${promptText(item.senderName ?? item.senderId ?? "unknown")}" type="${promptText(item.messageType)}"${item.createTime ? ` create_time="${promptText(item.createTime)}"` : ""}>`,
+        `<quoted_message relation="${relation}" message_id="${promptText(item.messageId)}" sender="${promptText(item.senderName ?? item.senderId ?? "unknown")}" type="${promptText(item.messageType)}"${item.createTime ? ` create_time="${promptText(item.createTime)}"` : ""}>`,
         promptText(body || "[空消息]"),
         "</quoted_message>",
       ].join("\n"));

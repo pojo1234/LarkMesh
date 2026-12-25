@@ -185,3 +185,25 @@ test("飞书实时与历史消息共用富文本解析，异常内容只在历�
   assert.throws(() => normalizeFeishuEvent(event({ content: "{" })), /有效 JSON/);
   assert.match(normalizeFeishuMessage({ message_id: "m", msg_type: "post", body: { content: "{" } }).text, /无法解析/);
 });
+
+test("飞书 post 的独立附件和内嵌图片分别保留，历史正文只列文件名", () => {
+  const post = {
+    content: [[{ tag: "text", text: "看附件" }, { tag: "img", image_key: "inline" }]],
+    files: [
+      { file_key: "key1", file_name: "图.png", is_folder: false },
+      { file_key: "key2", file_name: "表.csv" },
+      { file_key: "key2", file_name: "表.csv" },
+      { file_key: "directory", is_folder: true }, {},
+    ],
+  };
+  for (const data of [post, { zh_cn: post }, { zh_cn: { content: post.content }, files: post.files }]) {
+    const content = JSON.stringify(data);
+    const live = normalizeFeishuEvent(event({ message_type: "post", content }));
+    const history = normalizeFeishuMessage({ message_id: "m", msg_type: "post", body: { content } });
+    assert.deepEqual(live.files, [{ key: "key1", name: "图.png" }, { key: "key2", name: "表.csv" }]);
+    assert.deepEqual(history.files, live.files);
+    assert.deepEqual(live.imageKeys, ["inline"]);
+    assert.equal(live.text, "看附件");
+    assert.equal(history.text, "看附件\n[文件：图.png]\n[文件：表.csv]");
+  }
+});

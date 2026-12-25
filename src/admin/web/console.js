@@ -48,7 +48,7 @@ const namesFor = { chat: ["对话调试", "使用当前模型和助手设定，�
 const statusLabels = { connected: "已连接", ready: "已连接", connecting: "连接中", reconnecting: "重连中", idle: "未连接",
   completed: "完成", running: "执行中", failed: "失败", denied: "拒绝", pending: "待运行", skipped: "已跳过", cancelled: "已取消" };
 const kinds = { message: "会话", tool: "工具", scheduled: "定时任务", admin: "管理操作" };
-const operations = { service_assistant_saved: "保存助手设定", service_model_saved: "保存模型配置", service_transcription_saved: "保存语音转写", service_skills_saved: "保存 Skill 配置", service_workspace_saved: "保存 Workspace 配置", bot_config_saved: "保存机器人配置", conversation: "处理消息", scheduled_run: "执行定时任务", policy_saved: "保存访问配置", pause: "暂停任务", resume: "恢复任务", run_now: "立即运行" };
+const operations = { workspace_permission: "调整目录授权", service_assistant_saved: "保存助手设定", service_model_saved: "保存模型配置", service_transcription_saved: "保存语音转写", service_skills_saved: "保存 Skill 配置", service_workspace_saved: "保存 Workspace 配置", bot_config_saved: "保存机器人配置", conversation: "处理消息", scheduled_run: "执行定时任务", policy_saved: "保存访问配置", pause: "暂停任务", resume: "恢复任务", run_now: "立即运行" };
 let policy;
 let runtime;
 let services;
@@ -147,6 +147,7 @@ function accessPage() {
       </div><p>白名单模式下，两类名单都填写时需要同时命中。两类都为空时拒绝接入。</p></div>`)}
       <button class="primary" type="submit">保存 ${esc(names[selectedChannel])} 配置</button>
     </form>`;
+  addHints(content);
 }
 /** 将调度规则转换为列表中的简短描述。 */
 function schedule(trigger) {
@@ -350,10 +351,19 @@ ${esc(current.instructions || current.defaultInstructions)}</textarea>
     `<span class="helper">${current.items.length} 个 Skill${current.issueCount ? ` · ${current.issueCount} 条加载诊断` : ""}</span>`)
     + (current.restartRequired ? `<p class="helper">当前运行中的 Skill 目录为 <code>${esc(current.activeDirectory)}</code>。</p>` : "");
   } else {
-    fields = `${serviceCheck("enabled", "使用固定 Workspace", current.enabled)}
-      ${serviceInput("rootDir", "Workspace 目录", "", { hint: "留空保留已配置的目录，关闭开关后改用会话工作区。" })}
-      ${serviceInput("skillsDir", "Workspace Skill 目录（可选）", "", { hint: "支持相对 Workspace 的目录。更换 Workspace 时，如仍需额外 Skill，请重新填写。" })}
-      ${serviceCheck("clearSkills", "移除已配置的 Workspace Skill 目录", false)}`;
+    fields = `<div class="workspace-summary">${icon("box")}<div><strong>当前工作目录</strong>
+      <code>${esc(current.activeRoot)}</code></div>${badge(current.modes[current.activeMode], current.activeMode === "full" ? "warn" : "good")}</div>
+      <div class="field-grid">${serviceSelect("mode", "文件访问权限", current.modes, current.mode)}
+      ${serviceCheck("enabled", "使用自定义工作目录", current.enabled)}</div>
+      <p id="mode-note" class="helper"></p>
+      <div class="field-grid">${serviceInput("rootDir", "Workspace 目录", "", { hint: "填写已有目录，留空保留已保存路径。取消自定义可恢复默认目录。" })}
+      ${serviceInput("skillsDir", "Workspace Skill 目录（可选）", "", { hint: "留空沿用已保存目录，未指定时使用 skills。" })}</div>
+      ${serviceCheck("clearSkills", "移除自定义 Skill 目录", false)}
+      <p class="helper">系统默认目录：${esc(current.defaultRoot)}</p>`;
+    extra = `<section class="panel"><div id="grant-list"></div>
+      <div class="panel-body actions"><input id="grant-path" placeholder="输入外部目录的绝对路径" aria-label="外部只读目录">
+      <button data-grant="add">添加只读目录</button></div></section>`;
+
   }
   const label = serviceNames[selectedService];
   content.innerHTML = `<div class="tabs" aria-label="服务类别">${Object.entries(serviceNames).map(([id, name]) =>
@@ -363,11 +373,29 @@ ${esc(current.instructions || current.defaultInstructions)}</textarea>
         <p id="service-feedback" class="feedback" role="status" aria-atomic="true"></p>
         <div class="actions">
           <button class="primary" type="submit" id="service-save">${isAssistant ? "保存设定" : `保存${esc(label)}配置`}</button>
-          ${selectedService === "model" ? '<button type="button" id="test-model">测试连接</button>' : ""}
+          ${["model","transcription"].includes(selectedService) ? '<button type="button" id="test-model">测试连接</button>' : ""}
         </div>
-        ${isAssistant ? "" : `<p class="helper">保存后重启服务生效。${selectedService === "model" ? "测试连接发送一次短模型请求，不会保存配置。" : ""}</p>`}
+        ${isAssistant ? "" : `<p class="helper">保存后重启服务生效。${selectedService === "model" ? "测试连接发送一次短模型请求，不会保存配置。" : selectedService === "transcription" ? "测试会发送 1 秒静音，可能产生费用，不保存配置。" : ""}</p>`}
       </div>`, `<div class="actions">${isAssistant ? badge(current.instructions ? "自定义" : "默认设定") : badge("数据库配置")}${current.restartRequired ? badge("待重启", "warn") : ""}</div>`)}
     </form>${extra}`;
+  addHints(content);
+  if (selectedService === "workspace") {
+    const form = byId("service-form");
+    const updateMode = () => {
+      const custom = form.elements.enabled.checked;
+      for (const name of ["rootDir", "skillsDir", "clearSkills"]) form.elements[name].disabled = !custom;
+      const mode = form.elements.mode.value;
+      byId("mode-note").textContent = {
+        readonly: "可检索文件和记忆，不可写入、保存新记忆或接收附件。",
+        workspace: "工作区内可读写，外部文件操作需授权。受限 Shell 仅在系统沙箱可用时运行。",
+        full: "完全访问将允许机器人调用未隔离的 Bash，读取和修改服务账号可访问的文件。"
+      }[mode];
+      byId("mode-note").classList.toggle("danger", mode === "full");
+    };
+    form.addEventListener("change", updateMode);
+    updateMode();
+    void refreshGrants();
+  }
 }
 /** 将表单字段转换为服务配置请求。 */
 function readServiceForm(form) {
@@ -392,6 +420,91 @@ async function savePolicy(settings) {
   await loadPage();
   showFeedback("配置已保存。");
 }
+// 上线后将 tutorial 填为各渠道的飞书文档地址。留空时不渲染无效链接。
+const setupGuides = {
+  feishu: { tutorial: "", portal: "https://open.feishu.cn/app", note: "创建自建应用，启用机器人并订阅消息事件。发布应用后再接入。" },
+  wecom: { tutorial: "", portal: "https://work.weixin.qq.com/", note: "创建智能机器人，开启 API 模式和长连接。测试会短暂认证尚未接入的机器人。" },
+  dingtalk: { tutorial: "", portal: "https://open-dev.dingtalk.com/", note: "创建企业内部应用，添加机器人并启用 Stream 模式。请按需开通消息和卡片权限。" },
+};
+function guide(channel) {
+  const { tutorial, portal, note } = setupGuides[channel];
+  return `<div class="setup-guide"><strong>首次接入${esc(names[channel])}</strong><p>${esc(note)}</p>
+    <a href="${portal}" target="_blank" rel="noopener noreferrer">前往开放平台 ↗</a>
+    ${tutorial ? `<a href="${esc(tutorial)}" target="_blank" rel="noopener noreferrer">接入教程 ↗</a>` : ""}</div>`;
+}
+
+const explanations = {
+  "service-provider": "用于区分模型服务商的内部名称，例如 openai。它不是模型 ID。",
+  "service-api": "决定请求和响应格式。请按模型服务商的接口文档选择，协议不匹配会导致调用失败。",
+  "service-thinkingLevel": "控制模型在回答前的推理量。更高的级别可能增加响应时间和费用，部分模型不支持。",
+  vision: "允许模型分析收到的图片及 PDF。需要模型和接口都支持对应输入。",
+  "service-url": "语音转写将收到的音频转换成文字，再交给助手处理。留空关闭外部转写，不影响渠道已提供的文字。",
+  "service-model": "指定负责把音频转换成文字的语音识别模型，例如 whisper-1。它不会替换对话模型。",
+  "service-directory": "所有会话共用的技能目录，加载其中的 SKILL.md。只使用可信来源的技能。",
+  "service-rootDir": "助手在这里检索和处理文件，保存共享记忆、附件与成果。切换目录会切换记忆，原有 Pi 会话仍保留。",
+  "service-skillsDir": "在全局技能之外加载工作区专属技能。默认使用工作区下的 skills 目录，支持相对路径。",
+  "service-mode": "只读禁止助手写文件、记忆及接收附件。工作区读写允许在目录内操作。完全访问解除 Shell 沙箱，仅适合可信用户。",
+  "bot-hint": "飞书 Open ID 用于识别群聊中被提及的机器人，留空自动获取。钉钉 Robot Code 用于主动发送，留空使用 Client ID。",
+  cardsEnabled: "启用后使用钉钉 AI 卡片展示回复和进度。需先完成卡片配置和授权。",
+  mode: "开放允许渠道可见范围内的用户访问。白名单模式可以分别限制用户和会话。",
+};
+
+/** 提示按钮置于 label 之外，避免点击帮助时改变复选框状态。 */
+function addHints(root) {
+  for (const label of root.querySelectorAll("label")) {
+    const key = label.htmlFor || label.querySelector("input")?.name;
+    if (!Object.hasOwn(explanations, key)) continue;
+    const row = document.createElement("div");
+    row.className = "hint-row";
+    label.before(row);
+    row.append(label);
+    const tip = document.createElement("button");
+    tip.type = "button";
+    tip.className = "hint-button";
+    tip.setAttribute("aria-label", label.textContent.trim() + "说明");
+    tip.setAttribute("aria-describedby", "tip-" + key);
+    tip.innerHTML = `ⓘ<span role="tooltip" id="tip-${key}">${esc(explanations[key])}</span>`;
+    tip.onclick = () => tip.focus();
+    row.append(tip);
+  }
+}
+
+function permissionsPanel(data) {
+  const pending = data.pending.map(item => `<div class="grant">
+    <div><strong>${item.write ? "申请写入" : "申请读取"} · ${esc(item.origin)}</strong><p>${esc(item.target)}</p>
+    <small>会话和永久授权范围：${esc(item.path)}</small></div>
+    <div class="actions">${Object.entries({ once: "仅本次", session: "本会话", always: "始终允许", deny: "拒绝" })
+      .map(([action,label]) => `<button data-grant="${action}" data-request="${esc(item.id)}">${label}</button>`).join("")}</div></div>`).join("");
+  const grants = data.grants.map(item => `<div class="grant"><div>${esc(item.path)}
+    <p class="helper">${item.write ? "读写" : "只读"} · ${item.session ? "仅指定会话" : "所有会话"}</p></div>
+    <button data-grant="revoke" data-path="${esc(item.path)}" data-session="${esc(item.session)}">撤销</button></div>`).join("");
+  return `<div class="panel-head"><h2>外部目录授权</h2>${badge(data.pending.length + " 项待审批", data.pending.length ? "warn" : "")}</div>
+    <div class="panel-body">${pending || '<p class="helper">外部文件工具的申请会在这里显示，90 秒未处理自动拒绝。</p>'}
+    ${grants}</div>`;
+}
+let accessTimer;
+let accessVersion = 0;
+async function refreshGrants(body) {
+  const outlet = byId("grant-list");
+  if (!outlet) return;
+  const version = ++accessVersion;
+  clearTimeout(accessTimer);
+  try {
+    const data = await api("workspace/access", body ? { method: "POST", body } : {});
+    if (!outlet.isConnected || version !== accessVersion) return;
+    const key = JSON.stringify(data);
+    if (outlet.dataset.snapshot !== key) {
+      outlet.innerHTML = permissionsPanel(data);
+      outlet.dataset.snapshot = key;
+    }
+    if (body?.action === "add") byId("grant-path").value = "";
+  } catch (error) {
+    if (outlet.isConnected) showFeedback(error.message, true);
+  } finally {
+    if (outlet.isConnected && version === accessVersion) accessTimer = setTimeout(() => refreshGrants(), 4000);
+  }
+}
+
 const botFields = {
   feishu: { id: "App ID", secret: "App Secret", identity: "机器人 Open ID（可选）" },
   wecom: { id: "Bot ID", secret: "Secret" },
@@ -412,7 +525,7 @@ async function openBotSettings(channel) {
     if (!dialog.open || view !== botView) return;
     const fields = botFields[channel];
     outlet.innerHTML = `<form id="bot-form" class="field" data-channel="${channel}" data-revision="${saved.revision}">
-      <div class="field"><label for="bot-id">${fields.id}</label>
+      ${guide(channel)}<div class="field"><label for="bot-id">${fields.id}</label>
         <input id="bot-id" name="id" value="${esc(saved.id)}" maxlength="256" required spellcheck="false"></div>
       <div class="field"><label for="bot-secret">${fields.secret}</label>
         <input id="bot-secret" name="secret" type="password" aria-describedby="bot-secret-help" autocomplete="new-password" maxlength="4096" ${saved.hasSecret ? "" : "required"}>
@@ -423,9 +536,12 @@ async function openBotSettings(channel) {
         <input id="bot-limit" name="maxImageBytes" type="number" min="1" max="20000000" required value="${esc(saved.maxImageBytes)}"></div>` : ""}
       ${channel === "dingtalk" ? `<label><input type="checkbox" name="cardsEnabled" ${saved.cardsEnabled ? "checked" : ""}> 启用 AI 卡片</label>` : ""}
       <p class="error-text" role="alert" tabindex="-1" hidden></p>
-      <div class="actions"><span class="helper">配置保存在数据库中</span>
+      <p class="feedback" id="bot-test" role="status"></p>
+      <div class="actions"><button type="submit" value="test">测试连接</button>
         <button type="submit" class="primary">保存机器人配置</button></div>
     </form>`;
+    addHints(outlet);
+    byId("bot-form").oninput = () => { byId("bot-test").textContent = ""; outlet.querySelector("[role=alert]").hidden = true; };
   } catch (error) {
     if (view === botView) outlet.textContent = error.message;
   }
@@ -447,13 +563,20 @@ byId("bot-content").addEventListener("submit", async (event) => {
   const fields = new FormData(form);
   const errorMessage = form.querySelector("[role=alert]");
   errorMessage.hidden = true;
-  button.disabled = true;
+  const testing = button?.value === "test";
+  const output = byId("bot-test");
+  for (const el of form.querySelectorAll("button,input")) el.disabled = true;
   try {
-    await api(`channels/${channel}/credentials`, { method: "PUT", body: {
+    output.textContent = testing ? "正在验证机器人凭据…" : "";
+    const result = await api(`channels/${channel}/${testing ? "test" : "credentials"}`, { method: testing ? "POST" : "PUT", body: {
       revision: Number(form.dataset.revision), maxImageBytes: Number(fields.get("maxImageBytes")),
       id: fields.get("id"), secret: fields.get("secret"),
       identityHint: fields.get("identityHint") ?? "", cardsEnabled: fields.has("cardsEnabled"),
     } });
+    if (testing) {
+      output.textContent = result.message + " · " + duration(result.durationMs);
+      return;
+    }
     if (view === botView && byId("bot-settings").open) {
       byId("bot-settings").close();
       await loadPage();
@@ -462,12 +585,13 @@ byId("bot-content").addEventListener("submit", async (event) => {
     }
   } catch (error) {
     if (view === botView) {
+      output.textContent = "";
       errorMessage.textContent = error.message;
       errorMessage.hidden = false;
       errorMessage.focus();
     }
   } finally {
-    button.disabled = false;
+    for (const el of form.querySelectorAll("button,input")) el.disabled = false;
   }
 });
 
@@ -534,6 +658,13 @@ content.addEventListener("click", async (event) => {
   }
   const { access, botConfig, mode, channelTab, jobDetail, job, action, serviceTab } = button.dataset;
   try {
+    if (button.dataset.grant) {
+      const { grant, request, path, session } = button.dataset;
+      if ((grant === "always" || grant === "add") && !confirm("将为当前工作区的所有会话持续授权该目录，确认继续？")) return;
+      button.disabled = true;
+      await refreshGrants({ action: grant, id: request, path: path || byId("grant-path").value.trim(), session: session || undefined });
+      return;
+    }
     if (serviceTab) {
       selectedService = serviceTab;
       showFeedback();
@@ -548,10 +679,10 @@ content.addEventListener("click", async (event) => {
       const output = byId("service-feedback");
       byId("service-save").disabled = true;
       button.disabled = true;
-      serviceFeedback(output, "正在测试模型连接…");
+      serviceFeedback(output, "正在测试连接…");
       try {
-        const result = await api("services/model/test", { method: "POST", body: readServiceForm(form) });
-        serviceFeedback(output, `连接成功 · ${result.durationMs} ms`);
+        const result = await api(`services/${form.dataset.section}/test`, { method: "POST", body: readServiceForm(form) });
+        serviceFeedback(output, `${result.message || "连接成功"} · ${result.durationMs} ms`);
       } catch (error) {
         serviceFeedback(output, error.message, true);
       } finally {
@@ -604,6 +735,7 @@ content.addEventListener("submit", async (event) => {
   if (form.matches("#service-form")) {
     event.preventDefault();
     const section = form.dataset.section;
+    if (section === "workspace" && form.elements.mode.value === "full" && !confirm("完全访问会解除文件和命令隔离。仅在所有机器人使用者均可信时启用。确定保存？")) return;
     const output = byId("service-feedback");
     const save = form.querySelector("#service-save");
     const testButton = form.querySelector("#test-model");

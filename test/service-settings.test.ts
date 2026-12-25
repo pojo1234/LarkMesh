@@ -65,7 +65,10 @@ test("服务配置独立保存，密钥不回显且留空保留，Workspace 不�
     const status = reopened.describe(effective);
     assert.equal(status.model.restartRequired, false);
     assert.equal(status.workspace.restartRequired, false);
-    assert.deepEqual(status.skills.items, [{ name:"test-skill", source:"Skill 目录", invocation:"agent" }]);
+    assert.deepEqual(status.skills.items, [
+      { name: "issue-analysis", source: "项目内置", invocation: "agent" },
+      { name: "test-skill", source: "Skill 目录", invocation: "agent" },
+    ]);
     await assert.rejects(stat(join(root, "service-settings.json")), { code: "ENOENT" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

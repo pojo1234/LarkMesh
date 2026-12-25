@@ -1,9 +1,11 @@
 /** 管理模型、转写、技能、工作区和助手指令，区分已保存的值与当前运行配置。 */
+import { defaultWorkspace, workspaceModes, type WorkspaceMode } from "../workspace.js";
+import { testSpeech } from "./connection-test.js";
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadSkills } from "@earendil-works/pi-coding-agent";
 import {
-  ConfigError, configText, ConfigConflict, modelApis, selected, skillPaths, thinkingLevels, validateModel, type Config, type EnvConfig,
+  bundledIssueSkill, ConfigError, configText, ConfigConflict, modelApis, selected, skillPaths, thinkingLevels, validateModel, type Config, type EnvConfig,
 } from "../config.js";
 import { defaultAssistantInstructions } from "../conversation/instructions.js";
 import { sameSettings } from "../storage.js";
@@ -19,7 +21,7 @@ export type GroupSettings = {
   model: Model;
   transcription: Transcription;
   skills: { directory: string };
-  workspace: { rootDir?: string; skillsDir?: string };
+  workspace: { rootDir?: string; skillsDir?: string; mode?: WorkspaceMode };
 };
 
 /** 只接受对象形式的配置分组。 */
@@ -105,20 +107,21 @@ export function parseGroup(section: ServiceSection, input: unknown, previous: Gr
     }
     case "skills": return { directory: directory(data.directory, "Skill 目录") };
     case "workspace": {
-      if (!bool(data.enabled ?? Boolean(data.rootDir), "Workspace 开关")) return {};
+      const mode = selected(data.mode ?? (previous as GroupSettings["workspace"])?.mode ?? "workspace", workspaceModes, "工作区权限");
+      if (!bool(data.enabled ?? Boolean(data.rootDir), "Workspace 开关")) return { mode };
       const saved = previous as GroupSettings["workspace"] | undefined;
       const rawRoot = configText(data.rootDir ?? "", "Workspace 目录");
       const rawSkills = configText(data.skillsDir ?? "", "Workspace Skill 目录");
       const rootDir = directory(rawRoot || saved?.rootDir || "", "Workspace 目录");
       const skillsDir = rawSkills ? resolve(rootDir, rawSkills) : !rawRoot || rootDir === saved?.rootDir ? saved?.skillsDir : undefined;
-      return { rootDir, skillsDir: data.clearSkills === true ? undefined : skillsDir };
+      return { mode, rootDir, skillsDir: data.clearSkills === true ? undefined : skillsDir };
     }
   }
 }
 
 /** 把运行配置映射为后台配置分组。 */
 export function fromConfig(config: Config): GroupSettings {
-  return { assistant: { name: config.agentName, instructions: "" }, model: config.pi, transcription: config.transcription, skills: { directory: config.skillsDir }, workspace: config.workspace ?? {} };
+  return { assistant: { name: config.agentName, instructions: "" }, model: config.pi, transcription: config.transcription, skills: { directory: config.skillsDir }, workspace: { ...config.workspace, mode: config.workspaceMode } };
 }
 
 /** 仅返回服务来源和路径，去掉查询参数及凭据。 */
@@ -142,7 +145,7 @@ export class ServiceSettingsStore {
     const { assistant, model, transcription, skills, workspace } = this.current;
     return { ...base, feishu: { enabled: false, maxImageBytes: 8_000_000 }, wecom: { enabled: false },
       dingtalk: { enabled: false, cardsEnabled: false }, agentName: assistant.name, pi: model, transcription,
-      skillsDir: skills.directory, workspace: workspace.rootDir ? { ...workspace, rootDir: workspace.rootDir } : undefined };
+      skillsDir: skills.directory, workspaceMode: workspace.mode, workspace: workspace.rootDir ? { skillsDir: workspace.skillsDir, rootDir: workspace.rootDir } : undefined };
   }
 
   /** 每轮读取最新助手指令，空值表示使用默认文案。 */
@@ -167,21 +170,23 @@ export class ServiceSettingsStore {
       model: { ...model, modelApis, thinkingLevels, baseUrl: publicUrl(model.baseUrl), hasKey: Boolean(_modelKey), ...meta("model") },
       transcription: { ...transcription, url: publicUrl(transcription.url), hasKey: Boolean(_transcriptionKey), ...meta("transcription") },
       skills: { directory: candidate.skills.directory, ...meta("skills") },
-      workspace: { enabled: Boolean(candidate.workspace.rootDir), ...meta("workspace") },
+      workspace: { enabled: Boolean(candidate.workspace.rootDir), ...meta("workspace"),
+        activeRoot: active.workspace?.rootDir ?? defaultWorkspace(), defaultRoot: defaultWorkspace(),
+        mode: candidate.workspace.mode ?? "workspace", modes: workspaceModes, activeMode: active.workspaceMode ?? "workspace" },
     };
   }
 
   /** 补充当前实际加载的技能来源和诊断数量。 */
-  describe(active: Config) {
+  describe(active: Config, effective = active.workspace) {
     const sections = this.describeSections(active);
     const { skills, diagnostics } = loadSkills({
-      cwd: active.workspace?.rootDir ?? active.dataDir,
+      cwd: effective?.rootDir ?? active.dataDir,
       agentDir: join(active.dataDir, "pi-agent"),
-      skillPaths: skillPaths(active.skillsDir, active.workspace),
+      skillPaths: skillPaths(active.skillsDir, effective),
       includeDefaults: false,
     });
     /** 按完整目录边界识别工作区技能。 */
-    const isWorkspaceSkill = (path: string) => active.workspace?.skillsDir && (path === active.workspace.skillsDir || path.startsWith(active.workspace.skillsDir + "/"));
+    const isWorkspaceSkill = (path: string) => effective?.skillsDir && (path === effective.skillsDir || path.startsWith(effective.skillsDir + "/"));
     return {
       ...sections,
       skills: {
@@ -189,7 +194,7 @@ export class ServiceSettingsStore {
         activeDirectory: active.skillsDir,
         items: skills.map((skill) => ({
           name: skill.name,
-          source: isWorkspaceSkill(skill.filePath) ? "Workspace" : "Skill 目录",
+          source: skill.filePath === bundledIssueSkill ? "项目内置" : isWorkspaceSkill(skill.filePath) ? "Workspace" : "Skill 目录",
           invocation: skill.disableModelInvocation ? "command" : "agent",
         })).sort((a, b) => a.name.localeCompare(b.name)),
         issueCount: diagnostics.length,
@@ -211,6 +216,13 @@ export class ServiceSettingsStore {
     await this.persist(section, value, revision);
     Object.assign(this.current, { [section]: value });
     this.revisions[section]++;
+  }
+
+  async testTranscription(input: unknown) {
+    const saved = this.current.transcription;
+    const draft = parseGroup("transcription", input, saved) as Transcription;
+    if (draft.url !== saved.url && saved.apiKey && !configText(object(input).apiKey ?? "", "转写密钥")) throw new ConfigError("更改地址后请重新输入转写密钥再测试");
+    return testSpeech(draft);
   }
 
   /** 用表单草稿测试模型连接，不持久化草稿。 */

@@ -3,8 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import test from "node:test";
-import { saveAttachments } from "../src/conversation/attachments.js";
+import { attachmentInfo, saveAttachments } from "../src/conversation/attachments.js";
 import { createSendAttachmentTool } from "../src/tools/attachment.js";
+
+test("uses original image dimensions even when uploaded as a generic file", () => {
+  const data = Buffer.from("89504e470d0a1a0a0000000d49484452000001a4000000c8", "hex");
+  assert.deepEqual(attachmentInfo("a.bin", { name: "a.bin", data, quoted: true }),
+    { path: "a.bin", quoted: true, widthPx: 420, heightPx: 200 });
+  for (const bytes of [data.subarray(0, 12), Buffer.from("code,amount")]) {
+    assert.deepEqual(attachmentInfo("a.png", { name: "a.png", data: bytes }), { path: "a.png", quoted: false });
+  }
+});
 
 test("retains arbitrary attachment bytes without collisions or traversal", async () => {
   const root = await mkdtemp(join(tmpdir(), "inbox-test-"));

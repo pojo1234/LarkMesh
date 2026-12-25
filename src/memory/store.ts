@@ -1,4 +1,5 @@
 /** 管理共享 Markdown 记忆的写入、查重、晋升和检索。 */
+import { noLink } from "../workspace.js";
 import { scopeKind, type MessageSource } from "../channels/channel.js";
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
@@ -89,12 +90,14 @@ export class MemoryStore {
   constructor(
     private readonly dailyDir: string,
     private readonly durablePath: string,
+    private readonly readOnly = false,
   ) {}
 
   private readonly writes = new WriteQueue();
 
   /** 每日记忆可能晋升为长期记忆，两者的查重和写入必须一起排队。 */
   remember(input: RememberInput): Promise<RememberResult> {
+    if (this.readOnly) return Promise.reject(new Error("工作区为只读，不能写入共享记忆"));
     return this.writes.run(this.durablePath, () => this.save(input));
   }
 
@@ -187,6 +190,7 @@ export class MemoryStore {
 
   /** 查重和检索共用有效记忆，保留已失效的历史块供原文件存档。 */
   private async readActive(): Promise<StoredMemory[]> {
+    await noLink(this.dailyDir);
     const files = [this.durablePath];
     for (const name of await readdir(this.dailyDir)) {
       const path = join(this.dailyDir, name);
@@ -198,6 +202,7 @@ export class MemoryStore {
 
   /** 解析当前块格式，并兼容早期单条 frontmatter 记忆文件。 */
   private async readFile(path: string): Promise<StoredMemory[]> {
+    await noLink(path);
     const text = await readText(path);
     if (text === undefined) return [];
 

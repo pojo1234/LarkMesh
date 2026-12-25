@@ -431,7 +431,7 @@
   optionalDependencies:
     "@mariozechner/clipboard" "^0.3.5"
 
-"@earendil-works/pi-tui@^0.74.0":
+"@earendil-works/pi-tui@0.74.2", "@earendil-works/pi-tui@^0.74.0":
   version "0.74.2"
   resolved "https://registry.npmjs.org/@earendil-works/pi-tui/-/pi-tui-0.74.2.tgz#00133345633a863f97d79727234bc02b23d51d32"
   integrity sha512-valQPz74qbdydRqII6t9rJ46YANMOOJeDhKm25a1ZrWvWwdjAaAEu6s3ur/LWz84Wkkwcbub2ZkVjzCZi8gFGA==

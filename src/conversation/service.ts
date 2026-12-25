@@ -57,7 +57,7 @@ export class MessageService {
     const key = messageClaimKey(platform, this.channel.botId ?? "", messageId);
     await handleClaimedEvent(this.stores.events, key, messageClaimType(platform), async () => {
       if (["text", "post"].includes(message.messageType) && !message.text &&
-          !message.imageKeys?.length && !message.parentId && !message.quote) return;
+          !message.imageKeys?.length && !message.files?.length && !message.parentId && !message.quote) return;
 
       const reply = new MessageReply(this.channel, messageId);
       try {
@@ -188,7 +188,7 @@ export class MessageService {
     const { scope } = request.source;
     const { conversations } = this.stores;
     const allowSteer = this.agent.trySteer && conversationPolicy[request.source.platform].allowSteer &&
-      message.messageType === "text" && !message.parentId && !message.quote && !message.imageKeys?.length;
+      message.messageType === "text" && !message.parentId && !message.quote && !message.imageKeys?.length && !message.files?.length;
     let input: Awaited<ReturnType<MessageContext["prepare"]>> | undefined;
     /** 查询记忆期间保留追问的排队位置，未能合并时复用已准备的上下文。 */
     const tryJoin = async () => {

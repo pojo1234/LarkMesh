@@ -108,8 +108,8 @@ export class FeishuGateway implements Channel, ToolChannel {
   }
 
   /** 飞书表格与文档共用同一个工作区边界。 */
-  createTools({ workspace, interactive }: ChannelToolContext) {
-    return createFeishuTools(this, workspace, interactive);
+  createTools({ workspace, interactive, readOnly }: ChannelToolContext) {
+    return createFeishuTools(this, workspace, interactive, readOnly);
   }
 
   /** 回复到原消息，话题群保留线程。 */

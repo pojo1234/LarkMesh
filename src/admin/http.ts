@@ -12,6 +12,8 @@ import { channels, type ChannelPlatform } from "../channels/channel.js";
 import { validatePolicy } from "./policy.js";
 
 interface Dependencies {
+  workspaceAccess?: import("../workspace.js").WorkspaceAccess;
+  testBot?: (channel: ChannelPlatform, input: Record<string, unknown>) => Promise<unknown>;
   chat?: ChatRunner;
   canEnable?: (channel: ChannelPlatform) => boolean;
   botSettings?: {
@@ -21,6 +23,7 @@ interface Dependencies {
   serviceSettings?: {
     describe(includeSkills: boolean): unknown;
     save(section: ServiceSection, input: unknown): Promise<void>;
+    testTranscription?(input: unknown): Promise<unknown>;
     testModel(input: unknown): Promise<unknown>;
   };
   store: Pick<AdminStore, "record" | "activity" | "jobRuns"> & {
@@ -127,7 +130,18 @@ export function createAdminHandler(deps: Dependencies) {
       const method = request.method;
       const botChannel = channels.find((channel) => path === `/admin/api/channels/${channel}/credentials`);
       const section = serviceSections.find((part) => path === `/admin/api/services/${part}`);
-      if (path === "/admin/api/chat" && method === "POST") {
+      const testChannel = channels.find(channel => path === `/admin/api/channels/${channel}/test`);
+      if (testChannel && deps.testBot && method === "POST") {
+        json(response, 200, await deps.testBot(testChannel, await readBody(request)));
+      } else if (path === "/admin/api/services/transcription/test" && deps.serviceSettings?.testTranscription && method === "POST") {
+        json(response, 200, await deps.serviceSettings.testTranscription(await readBody(request)));
+      } else if (path === "/admin/api/workspace/access" && deps.workspaceAccess && method === "GET") {
+        json(response, 200, deps.workspaceAccess.snapshot());
+      } else if (path === "/admin/api/workspace/access" && deps.workspaceAccess && method === "POST") {
+        const result = await deps.workspaceAccess.update(await readBody(request));
+        deps.store.record({ kind: "admin", operation: "workspace_permission", status: "completed" });
+        json(response, 200, result);
+      } else if (path === "/admin/api/chat" && method === "POST") {
         if (!deps.chat) throw new RequestError(409, "请启用模型并重启服务");
         const body = await readBody(request, 10_000_000);
         let input;

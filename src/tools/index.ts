@@ -14,13 +14,14 @@ import { WorkspaceFiles } from "./workspace-files.js";
 
 interface ToolServices {
   memory: MemoryStore;
+  readOnly?: boolean;
   jobs: ScheduledJobService;
   selections: SelectionRequests;
   gateway: (platform: ChannelPlatform) => ToolChannel;
 }
 
 /** 每轮只装配当前渠道工具。定时回合由调度器负责投递，不能再主动发消息或等待点击。 */
-export function createToolFactory({ memory, jobs, selections, gateway }: ToolServices): ToolFactory {
+export function createToolFactory({ memory, jobs, selections, gateway, readOnly }: ToolServices): ToolFactory {
   return (current, workspace, pdf) => {
     const request = current();
     const interactive = !request.scheduled;
@@ -37,8 +38,8 @@ export function createToolFactory({ memory, jobs, selections, gateway }: ToolSer
     /** 飞书追问可能更新发送目标，执行工具时才读取最新上下文。 */
     const source = () => current().source;
     const tools: ToolDefinition[] = [
-      ...memoryTools(memory, source),
-      ...channel.createTools({ source, workspace, interactive }),
+      ...memoryTools(memory, source).filter(tool => !readOnly || tool.name !== "memory_write"),
+      ...channel.createTools({ source, workspace, interactive, readOnly }),
     ];
     if (request.history) {
       tools.push(conversationHistoryTool((params) => {

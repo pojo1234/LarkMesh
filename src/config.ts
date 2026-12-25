@@ -18,6 +18,7 @@ export interface Config {
   databaseSslMode: "require" | "disable";
   dataDir: string;
   skillsDir: string;
+  workspaceMode?: import("./workspace.js").WorkspaceMode;
   workspace?: {
     rootDir: string;
     skillsDir?: string;
@@ -54,9 +55,14 @@ export interface Config {
   };
 }
 
-/** 后台和 Pi 按同一顺序加载应用技能及可选的工作区技能。 */
+/** 与默认的 skills 目录相同，按服务启动目录定位随项目发布的排查命令。 */
+export const bundledIssueSkill = resolve("skills/issue-analysis/SKILL.md");
+
+/** 后台和 Pi 共用顺序。Pi 对同名技能保留首项，只在自定义目录之后补入内置命令。 */
 export function skillPaths(skillsDir: string, workspace?: Config["workspace"]): string[] {
-  return workspace?.skillsDir ? [skillsDir, workspace.skillsDir] : [skillsDir];
+  const paths = workspace?.skillsDir ? [skillsDir, workspace.skillsDir] : [skillsDir];
+  if (!paths.includes(resolve("skills"))) paths.push(bundledIssueSkill);
+  return paths;
 }
 
 /** 仅用于可安全返回给管理员的配置错误。 */

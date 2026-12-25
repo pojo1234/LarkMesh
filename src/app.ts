@@ -1,5 +1,8 @@
 /** 启动入口负责装配依赖、按配置启停渠道并管理 HTTP 服务生命周期。 */
 import { describeBotSettings, parseBotSettings, settingsFor } from "./admin/bot-settings.js";
+import { testBot } from "./admin/connection-test.js";
+import { initWorkspace, WorkspaceAccess } from "./workspace.js";
+import { join } from "node:path";
 import { createShutdown } from "./shutdown.js";
 import { createAdminHandler } from "./admin/http.js";
 import { AdminStore } from "./admin/store.js";
@@ -35,6 +38,9 @@ const settings = await ConfigService.load(database, env);
 const { config, services } = settings;
 if (config.workspace) await validateWorkspace(config.workspace);
 const paths = await initDataPaths(env.dataDir);
+const rootDir = await initWorkspace(paths, config.workspace?.rootDir);
+const workspaceAccess = await WorkspaceAccess.open(rootDir, config.workspaceMode ?? "workspace", paths.root);
+const workspace = { rootDir, skillsDir: config.workspace?.skillsDir ?? join(rootDir, "skills") };
 const adminStore = new AdminStore(database);
 
 /** 运行时开关只有在机器人凭据完整时才生效。 */
@@ -59,7 +65,7 @@ const conversations = new PostgresConversationStore(database);
 const scheduledStore = new PostgresScheduledStore(database);
 const events = new PostgresEventClaimStore(database);
 const scheduledJobs = new ScheduledJobService(scheduledStore);
-const memory = new MemoryStore(paths.memory, paths.longTermMemory);
+const memory = new MemoryStore(paths.memory, paths.longTermMemory, workspaceAccess.mode === "readonly");
 const selections = new SelectionRequests();
 
 /** 每次发送重新获取当前连接，避免配置切换后使用旧机器人。 */
@@ -70,7 +76,7 @@ function currentGateway(channel: ChannelPlatform) {
 }
 
 const tools = createToolFactory({
-  memory, jobs: scheduledJobs, selections, gateway: currentGateway,
+  memory, jobs: scheduledJobs, selections, gateway: currentGateway, readOnly: workspaceAccess.mode === "readonly",
 });
 const agent = config.pi.enabled
   ? new PiAgent(
@@ -80,7 +86,7 @@ const agent = config.pi.enabled
     conversations,
     tools,
     (channel) => conversationInstructions(config.agentName, services.assistantInstructions, channel),
-    config.workspace,
+    workspace, workspaceAccess,
   )
   : new DisabledAgent(config.agentName);
 
@@ -173,6 +179,8 @@ const json = (response: ServerResponse, status: number, body: unknown): void => 
 };
 
 const admin = createAdminHandler({
+  workspaceAccess,
+  testBot: (channel, input) => testBot(channel, input, config, connections.get("wecom")?.isConnected ?? false),
   chat: agent instanceof PiAgent ? (input, signal, send) => agent.debugChat(input, signal, send, memory) : undefined,
   canEnable: configured,
   botSettings: {
@@ -188,8 +196,9 @@ const admin = createAdminHandler({
     },
   },
   serviceSettings: {
-    describe: (includeSkills) => includeSkills ? services.describe(config) : services.describeSections(config),
+    describe: (includeSkills) => includeSkills ? services.describe(config, workspace) : services.describeSections(config),
     save: (section, input) => services.save(section, input, config),
+    testTranscription: input => services.testTranscription(input),
     testModel: (input) => services.testModel(input, config),
   },
   store: {

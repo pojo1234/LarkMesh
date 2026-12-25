@@ -1,5 +1,5 @@
 /** 解析飞书回调及历史消息，识别群聊提及和富文本资源。 */
-import type { IncomingMessage, HistoryMessage, BotAddedEvent } from "../channel.js";
+import type { IncomingMessage, HistoryMessage, BotAddedEvent, MessageFile } from "../channel.js";
 type UnknownRecord = Record<string, unknown>;
 /** 安全读取飞书回调及 SDK 返回的对象。 */
 export const record = (value: unknown): UnknownRecord => (value && typeof value === "object" ? value as UnknownRecord : {});
@@ -13,6 +13,19 @@ const mentionOpenId = (value: unknown): string | undefined => {
   if (typeof id === "string") return id;
   return optionalString(record(id).open_id);
 };
+
+/** 客户端“本地文件”附加的 PNG 也使用 file_key，不能按内嵌图片下载。 */
+function postFiles(raw: unknown): MessageFile[] | undefined {
+  if (!Array.isArray(raw)) return;
+  const files = new Map<string, MessageFile>();
+  for (const value of raw) {
+    const file = record(value);
+    const key = optionalString(file.file_key);
+    if (!key || file.is_folder === true || files.has(key)) continue;
+    files.set(key, { key, name: optionalString(file.file_name) });
+  }
+  return files.size ? [...files.values()] : undefined;
+}
 
 /** 按富文本节点顺序提取正文与图片资源键。 */
 const postContent = (content: UnknownRecord) => {
@@ -39,7 +52,7 @@ const postContent = (content: UnknownRecord) => {
     Object.values(item).forEach(visit);
   };
   visit(root.content);
-  return { text: texts.join("\n").trim(), imageKeys };
+  return { text: texts.join("\n").trim(), imageKeys, files: postFiles(root.files ?? content.files) };
 };
 
 /** 实时回调和历史消息共用正文与资源解析，历史读取允许跳过损坏的内容。 */
@@ -54,6 +67,7 @@ function parseContent(type: string, raw: unknown) {
   const image = optionalString(content.image_key);
   return {
     text: post?.text ?? optionalString(content.text) ?? "",
+    files: post?.files,
     imageKeys: post?.imageKeys.length ? post.imageKeys : image ? [image] : undefined,
     attachmentKey: optionalString(content.file_key),
     attachmentName: optionalString(content.file_name),
@@ -64,7 +78,9 @@ function parseContent(type: string, raw: unknown) {
 function historyText(type: string, content: ReturnType<typeof parseContent>): string {
   if (!content) return `[无法解析的 ${type} 消息]`;
   switch (type) {
-    case "post":
+    case "post": return [
+      content.text.trim(), ...(content.files ?? []).map(file => `[文件：${file.name ?? "未命名"}]`),
+    ].filter(Boolean).join("\n");
     case "text": return content.text.trim();
     case "image": return "[图片]";
     case "file": return `[文件：${content.attachmentName ?? "未命名"}]`;
@@ -86,6 +102,7 @@ export function normalizeFeishuMessage(raw: unknown): HistoryMessage {
   return {
     messageId,
     chatId: optionalString(item.chat_id),
+    ...(item.thread_id ? { threadId: optionalString(item.thread_id) } : {}),
     senderId: optionalString(sender.id),
     senderName: optionalString(sender.sender_name),
     senderType: optionalString(sender.sender_type),
@@ -93,6 +110,7 @@ export function normalizeFeishuMessage(raw: unknown): HistoryMessage {
     createTime: optionalString(item.create_time),
     messageType,
     imageKeys: content?.imageKeys,
+    ...(content?.files ? { files: content.files } : {}),
     ...(messageType === "file" ? { attachmentKey: content?.attachmentKey, attachmentName: content?.attachmentName } : {}),
     deleted: item.deleted === true,
     text: historyText(messageType, content),

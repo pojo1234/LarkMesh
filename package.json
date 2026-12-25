@@ -30,6 +30,7 @@
     "@alicloud/openapi-client": "0.4.15",
     "@alicloud/tea-util": "1.4.11",
     "@earendil-works/pi-coding-agent": "0.74.0",
+    "@earendil-works/pi-tui": "0.74.2",
     "@larksuiteoapi/node-sdk": "1.77.0",
     "@wecom/aibot-node-sdk": "1.0.7",
     "cron-parser": "5.4.0",

@@ -1,8 +1,19 @@
 /** 接收侧附件的本地存放与语音转写，普通文件只保存原始内容。 */
 import { basename, join } from "node:path";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { getImageDimensions } from "@earendil-works/pi-tui";
+import { detectImageMimeType } from "../channels/channel.js";
 import type { IncomingFile } from "../agent/runtime.js";
 import type { Config } from "../config.js";
+
+/** 提供原图像素尺寸，避免模型根据缩放后的预览猜测。只解析文件头。 */
+export function attachmentInfo(path: string, file: IncomingFile) {
+  const info = { path, quoted: file.quoted === true };
+  const mime = detectImageMimeType(file.data);
+  if (!mime) return info;
+  const dimensions = getImageDimensions(file.data.subarray(0, 128 * 1024).toString("base64"), mime);
+  return dimensions?.widthPx && dimensions.heightPx ? { ...info, ...dimensions } : info;
+}
 
 /** 保留已下载的附件，每批独立存放，避免同名文件相互覆盖。 */
 export async function saveAttachments(root: string, files: IncomingFile[]): Promise<string[]> {

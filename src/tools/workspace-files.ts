@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 /** 文件 Tool 仅接受 Workspace 内的相对路径，并校验符号链接的真实目标。 */
 export class WorkspaceFiles {
   /** 限定工具可读写的工作区根目录。 */
-  constructor(private readonly root: string) {}
+  constructor(private readonly root: string, private readonly readOnly = false) {}
 
   /** 读取时检查真实目标，写入时检查父目录以防符号链接越界。 */
   private async path(input: string, writing = false) {
@@ -29,6 +29,7 @@ export class WorkspaceFiles {
 
   /** 用独占创建保存下载结果，不覆盖已有文件。 */
   async write(input: string, data: Buffer) {
+    if (this.readOnly) throw new Error("工作区为只读，不能下载文件");
     const target = await this.path(input, true);
     const handle = await open(target, "wx", 0o600);
     try { await handle.writeFile(data); } finally { await handle.close(); }

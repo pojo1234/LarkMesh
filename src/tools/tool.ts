@@ -30,11 +30,16 @@ export interface ChannelToolContext {
   source: () => MessageSource;
   workspace: string;
   interactive: boolean;
+  readOnly?: boolean;
 }
 
+/** Agent 工具通过该接口使用渠道能力，单选卡片仅在渠道支持时提供。 */
 export interface ToolChannel {
+  /** 根据当前回合的消息来源、工作区和交互模式，创建可供 Agent 调用的渠道专属工具。 */
   createTools(context: ChannelToolContext): ToolDefinition[];
+  /** 向 source 指定的会话发送二进制内容。kind 决定以文件还是图片发送，name 为文件名。 */
   sendFile(source: MessageSource, kind: "file" | "image", name: string, data: Buffer): Promise<unknown>;
+  /** 向发起请求的会话发送单选卡片。用户点击后的选择由渠道事件回调处理。 */
   sendSelection?(source: MessageSource, card: SelectionCard): Promise<unknown>;
   /** 支持主动更新原卡的渠道可在点击、文字选择或过期时移除按钮。 */
   finishSelection?(cardId: string, selected: boolean): Promise<void>;
