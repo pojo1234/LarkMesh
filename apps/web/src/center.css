@@ -1,0 +1,141 @@
+#notice-bell {
+  position: relative;
+  min-width: 34px;
+  padding: 6px;
+  color: var(--secondary);
+  border-color: var(--border);
+}
+#notice-bell span:not([hidden]) {
+  position: absolute;
+  right: -7px;
+  top: -7px;
+  border-radius: 12px;
+  padding: 1px 4px;
+  background: var(--red);
+  color: var(--surface);
+  font-size: 10px;
+  line-height: 14px;
+  min-width: 16px;
+}
+#notice-bell.active-run {
+  background: var(--accent-fill);
+  color: var(--accent);
+}
+#live-work:empty {
+  display: none;
+}
+.unread-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 6px;
+  vertical-align: middle;
+  background: var(--accent);
+}
+.session-search {
+  display: grid;
+  grid-template-columns: minmax(112px, 160px) minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.session-search :is(input, select) {
+  min-width: 0;
+  width: 100%;
+}
+.session-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--secondary);
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+.session-info .logo {
+  width: 16px;
+  height: 16px;
+}
+.session-snippet {
+  line-height: 1.6;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.session-entry {
+  padding: 18px 22px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.session-entry strong {
+  margin-right: 8px;
+}
+.session-entry .badge {
+  margin: 4px 0;
+}
+.st-request > div {
+  min-width: 0;
+}
+.st-request .actions {
+  flex-shrink: 0;
+}
+.st-request details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 38vh;
+  overflow: auto;
+}
+.studio .panel-head {
+  flex-wrap: wrap;
+}
+#composer.drop-target {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+}
+.chat-error {
+  color: var(--red);
+  font-size: 13px;
+}
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.reply-actions button {
+  min-height: 26px;
+}
+#run-note {
+  padding: 4px 5px 8px;
+  color: var(--accent);
+  font-size: 12px;
+}
+#run-note:empty {
+  display: none;
+}
+@media (max-width: 760px) {
+  .session-search {
+    grid-template-columns: 1fr auto;
+    gap: 7px;
+  }
+  .session-search input {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+  .st-request {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .st-request .actions {
+    justify-content: flex-end;
+  }
+  .toolbar {
+    gap: 6px;
+  }
+}
+@media (max-width: 370px) {
+  .toolbar #jump {
+    display: none;
+  }
+  #theme button {
+    min-width: 28px;
+  }
+}

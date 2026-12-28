@@ -238,7 +238,7 @@ export class ServiceSettingsStore {
 }
 
 /** 发送一条最短的模型请求，验证指定协议、认证和模型 ID。 */
-async function testModelConnection(model: Model, request: typeof fetch) {
+export async function testModelConnection(model: Model, request: typeof fetch) {
   const path = model.api === "anthropic-messages" ? "v1/messages"
     : model.api === "openai-responses" ? "responses" : "chat/completions";
   const base = model.baseUrl!;

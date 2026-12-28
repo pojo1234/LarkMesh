@@ -160,6 +160,25 @@ export class ScheduledTaskScheduler {
   /** 后台与就绪接口直接报告实际轮询状态。 */
   get isRunning() { return this.timer !== undefined; }
 
+  /** 先原子领取，再走正常权限检查和投递。后台调用仅等待领取，停机仍需等待执行完毕。 */
+  retry(job: ScheduledJob, failedId: string): Promise<boolean> {
+    if (!this.isRunning || !this.store.claimRetry || this.canDeliver?.(job.delivery) === false) {
+      return Promise.resolve(false);
+    }
+    const now = new Date().toISOString();
+    const run: ScheduledRun = {
+      id: randomUUID(), jobId: job.id, idempotencyKey: "retry:" + failedId, status: "running",
+      startedAt: now, scheduledAt: now, contextAttached: false,
+    };
+    const claim = this.store.claimRetry(run, failedId, job.updatedAt);
+    const work = claim.then(async claimed => {
+      if (claimed) await this.runner.execute(job, run);
+    }).catch(() => console.error("scheduled retry failed", { jobId: job.id, runId: run.id }));
+    this.polls.add(work);
+    void work.finally(() => this.polls.delete(work));
+    return claim;
+  }
+
   /** 首次启动先扫描一次，再按固定周期轮询。 */
   start(): void {
     if (this.timer) return;
@@ -203,7 +222,7 @@ export class ScheduledTaskScheduler {
     try {
       // 提前手动执行一次性任务也会消耗本次计划，不能在原时间再次发送。
       const next = job.schedule.kind === "at" ? undefined : nextRun(job.schedule, new Date(scheduledAt));
-      if (await this.store.claimRun(run, next)) await this.runner.execute(job, run);
+      if (await this.store.claimRun(run, next, job.updatedAt)) await this.runner.execute(job, run);
     } catch (error) {
       console.error("scheduled task failed", { jobId: job.id, runId: run.id, error });
     }

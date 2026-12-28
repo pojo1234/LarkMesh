@@ -4,10 +4,11 @@
 export const channels = ["feishu", "wecom", "dingtalk"] as const;
 export type ChannelPlatform = typeof channels[number];
 
-export const channelNames = { feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" };
+export const channelNames = { web: "Web Chat", feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" };
 
 /** 企微回复流受时间限制，飞书支持向当前回合追加纯文本追问。 */
 export const conversationPolicy = {
+  web: { timeoutMs: 0, autoMemory: true, allowSteer: false },
   feishu: { timeoutMs: 0, autoMemory: true, allowSteer: true },
   wecom: { timeoutMs: 300_000, autoMemory: false, allowSteer: false },
   dingtalk: { timeoutMs: 0, autoMemory: true, allowSteer: false },
@@ -15,7 +16,7 @@ export const conversationPolicy = {
 
 /** 消息与定时回合共用的来源信息，不含正文和下载凭据。 */
 export interface MessageSource {
-  platform: ChannelPlatform;
+  platform: ChannelPlatform | "web";
   messageId: string;
   chatId: string;
   chatType: string;
@@ -27,7 +28,7 @@ export interface MessageSource {
 }
 
 /** 判断准入时只需要渠道、会话与用户标识。 */
-export type AccessSource = Pick<MessageSource, "platform" | "chatId" | "senderOpenId">;
+export type AccessSource = { platform: ChannelPlatform } & Pick<MessageSource, "chatId" | "senderOpenId">;
 
 type OutboundKind = "answer" | "error" | "status" | "welcome";
 

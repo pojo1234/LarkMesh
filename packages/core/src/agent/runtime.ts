@@ -2,6 +2,7 @@
 import type { MessageSource } from "../channels/channel.js";
 
 export interface AgentTurn {
+  tokens?: number;
   sessionFile?: string;
   /** 只有创建或恢复了模型会话的回合才返回绑定信息。 */
   sessionId?: string;
@@ -16,6 +17,7 @@ export interface IncomingFile {
 }
 
 export interface AgentTurnRequest {
+  onEvent?: (event: import("./debug.js").ChatEvent) => void;
   scopeId: string;
   sessionFile?: string;
   prompt: string;
@@ -76,6 +78,6 @@ export class DisabledAgent implements AgentRuntime {
 
   /** 返回提示，不创建模型会话。 */
   async run(): Promise<AgentTurn> {
-    return { text: `${this.agentName} 的模型尚未配置，请在管理后台配置并启用模型，保存后重启服务。` };
+    return { text: `${this.agentName} 的模型尚未配置，请在管理后台配置并启用模型。` };
   }
 }

@@ -35,7 +35,7 @@ export class SelectionRequests {
   private readonly pending = new Map<string, PendingSelection>();
 
   /** 判断当前渠道的会话是否已有待选卡片。 */
-  isWaiting(platform: ChannelPlatform, scope: string): boolean {
+  isWaiting(platform: MessageSource["platform"], scope: string): boolean {
     return [...this.pending.values()].some((entry) => entry.source.platform === platform && entry.source.scope === scope);
   }
 
@@ -43,7 +43,7 @@ export class SelectionRequests {
   selectLabel(source: MessageSource, label: string) {
     const entry = [...this.pending.values()].find(({ source: origin }) =>
       origin.platform === source.platform && origin.scope === source.scope);
-    if (!entry || !source.senderOpenId) return "unavailable";
+    if (source.platform === "web" || !entry || !source.senderOpenId) return "unavailable";
     if (entry.source.senderOpenId !== source.senderOpenId) return "forbidden";
     const matches = [...entry.options].filter(([, option]) => option.label.trim() === label.trim());
     if (matches.length !== 1) return "invalid";

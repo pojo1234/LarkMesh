@@ -8,7 +8,7 @@ import type { ChannelPlatform } from "../channels/channel.js";
 
 /** 定时任务交付按渠道和目标会话保存，调度器只负责通用计划逻辑。 */
 export interface ScheduledDeliveryTarget {
-  channel: ChannelPlatform;
+  channel: ChannelPlatform | "web";
   chatId: string;
   scope: string;
   rootMessageId?: string;
@@ -44,7 +44,7 @@ export interface ScheduledRun {
 
 /** 一次投递的所有分段共用运行 ID、渠道、会话和送达时间。 */
 export interface ScheduledDeliveryRecord {
-  channel: ChannelPlatform;
+  channel: ChannelPlatform | "web";
   messageIds: string[];
   runId: string;
   scope: string;

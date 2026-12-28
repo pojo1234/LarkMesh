@@ -41,14 +41,14 @@ function logo(id) {
 const names = { feishu: "飞书", wecom: "企业微信", dingtalk: "钉钉" };
 const modes = { open: "开放", restricted: "白名单" };
 const serviceNames = { model: "模型", transcription: "语音转写", skills: "Skill", workspace: "Workspace", assistant: "助手设定" };
-const namesFor = { chat: ["对话调试", "使用当前模型和助手设定，不向真实渠道发送消息。"], services: ["服务配置", "管理助手设定、模型、语音转写和本地目录。"], channels: ["渠道状态", "查看连接状态、模型配置和各渠道的消息接入模式。"],
+const namesFor = { ...studioPages, ...window.centerPages, debug: ["对话调试", "使用当前模型和助手设定，不向真实渠道发送消息。"], services: ["服务配置", "管理助手设定、模型、语音转写和本地目录。"], channels: ["渠道状态", "查看连接状态、模型配置和各渠道的消息接入模式。"],
   access: ["访问权限", "按渠道设置允许使用机器人的用户和会话。"],
-  jobs: ["定时任务", "查看原会话、任务状态以及最近执行结果。"],
+  jobs: ["任务中心", "创建计划、核对投递会话，查看每次执行的结果。"],
   activity: ["运行记录", "按渠道、类型和状态筛选最近 100 条记录。"] };
 const statusLabels = { connected: "已连接", ready: "已连接", connecting: "连接中", reconnecting: "重连中", idle: "未连接",
   completed: "完成", running: "执行中", failed: "失败", denied: "拒绝", pending: "待运行", skipped: "已跳过", cancelled: "已取消" };
 const kinds = { message: "会话", tool: "工具", scheduled: "定时任务", admin: "管理操作" };
-const operations = { workspace_permission: "调整目录授权", service_assistant_saved: "保存助手设定", service_model_saved: "保存模型配置", service_transcription_saved: "保存语音转写", service_skills_saved: "保存 Skill 配置", service_workspace_saved: "保存 Workspace 配置", bot_config_saved: "保存机器人配置", conversation: "处理消息", scheduled_run: "执行定时任务", policy_saved: "保存访问配置", pause: "暂停任务", resume: "恢复任务", run_now: "立即运行" };
+const operations = { task_create:"新建任务", task_edit:"编辑任务", task_copy:"复制任务", task_retry:"重试任务", mcp_approved:"批准 MCP 调用",mcp_denied:"拒绝 MCP 调用",studio_server:"配置 MCP 服务",studio_skill:"管理技能",studio_model:"管理模型",studio_upload:"上传工作文件",studio_thread:"管理 Web 会话",studio_memory:"管理记忆", workspace_permission: "调整目录授权", service_assistant_saved: "保存助手设定", service_model_saved: "保存模型配置", service_transcription_saved: "保存语音转写", service_skills_saved: "保存 Skill 配置", service_workspace_saved: "保存 Workspace 配置", bot_config_saved: "保存机器人配置", conversation: "处理消息", scheduled_run: "执行定时任务", policy_saved: "保存访问配置", pause: "暂停任务", resume: "恢复任务", run_now: "立即运行" };
 let policy;
 let runtime;
 let services;
@@ -155,22 +155,6 @@ function schedule(trigger) {
   if (trigger.kind === "every") return `每 ${trigger.intervalMinutes} 分钟`;
   return `${trigger.expression} · ${trigger.timezone}`;
 }
-/** 渲染定时任务及可用操作。 */
-function jobsPage() {
-  const rows = visibleJobs.map((job) => {
-    const paused = runtime.channels.some((channel) => channel.id === job.delivery.channel && !channel.enabled);
-    return `<td class="wide"><strong>${esc(job.name)}</strong><div class="helper">${esc(schedule(job.schedule))}</div></td>
-      <td>${logo(job.delivery.channel)}${esc(names[job.delivery.channel] || job.delivery.channel)}
-        <div class="helper" title="${esc(job.delivery.chatId)}">${esc(shortId(job.delivery.chatId))}</div></td>
-      <td class="compact">${paused ? badge("渠道暂停", "warn") : job.enabled ? badge("已启用", "good") : badge("已停用")}</td>
-      <td class="compact">${job.enabled ? esc(date(job.nextRunAt)) : "—"}</td>
-      <td><div class="actions"><button data-job-detail="${esc(job.id)}">详情</button>
-        <button data-job="${esc(job.id)}" data-action="${job.enabled ? "pause" : "resume"}">${job.enabled ? "暂停" : "恢复"}</button>
-        <button data-job="${esc(job.id)}" data-action="run_now" ${paused ? "disabled" : ""}>立即运行</button></div></td>`;
-  });
-  content.innerHTML = panel("任务列表", table(["任务", "原会话", "状态", "下次执行", "操作"], rows,
-    "还没有定时任务。可以在已接入的机器人会话中创建。", "定时任务", "jobs"), `<span class="helper">${visibleJobs.length} 项任务</span>`);
-}
 /** 筛选栏和服务配置共用下拉选项，值与标签都按文本转义。 */
 function options(values, active) {
   return Object.entries(values).map(([value, label]) =>
@@ -215,7 +199,7 @@ function timeline(items) {
 function activityRow(item, i) {
   const id = item.reference || item.scope || "—";
   return `<tr><td class="compact">${esc(date(item.occurredAt))}</td>
-    <td class="compact">${logo(item.channel)}${esc(names[item.channel] || "—")}</td>
+    <td class="compact">${logo(item.channel)}${esc(names[item.channel] || (item.channel === "web" ? "Web Chat" : "—"))}</td>
     <td>${esc(operations[item.operation] || item.operation)}<div class="helper">${esc(kinds[item.kind] || item.kind)}</div></td>
     <td><code>${esc(shortId(id))}</code></td>
     <td>${stateBadge(item.status)}</td><td class="compact">${esc(duration(item.durationMs))}</td>
@@ -229,7 +213,7 @@ async function activityPage(view) {
   const items = await api(`activity?${query}`);
   if (view !== loading) return;
   content.innerHTML = `<form class="filters" id="filter-form">
-    <label class="filter-field">渠道<select name="channel">${options({ "": "全部渠道", ...names }, filters.channel)}</select></label>
+    <label class="filter-field">渠道<select name="channel">${options({ "": "全部渠道", web:"Web Chat", ...names }, filters.channel)}</select></label>
     <label class="filter-field">类型<select name="kind">${options({ "": "全部类型", ...kinds }, filters.kind)}</select></label>
     <label class="filter-field">状态<select name="status">${options({ "": "全部状态", completed: "完成", failed: "失败", denied: "拒绝" }, filters.status)}</select></label>
     <label class="filter-field filter-search">会话或运行 ID<input type="search" name="search" maxlength="256" value="${esc(filters.search)}"></label>
@@ -242,7 +226,7 @@ async function activityPage(view) {
 }
 
 /** 解析地址中的页面名，未知页面回到渠道列表。 */
-function page() { const value = location.hash.slice(1); return Object.hasOwn(namesFor, value) ? value : "channels"; }
+function page() { const value = location.hash.slice(1); return Object.hasOwn(namesFor, value) ? value : "home"; }
 /** 加载当前页面所需的数据并更新导航和焦点。 */
 async function loadPage(forceFocus = false) {
   leaveChat();
@@ -254,16 +238,23 @@ async function loadPage(forceFocus = false) {
     if (link.hash === `#${current}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  byId("more-nav").classList.toggle("selected", !["home","chat","sessions","jobs"].includes(current));
   if (forceFocus) { window.scrollTo(0, 0); byId("main").focus({ preventScroll: true }); }
   showFeedback();
   content.setAttribute("aria-busy", "true");
   content.innerHTML = '<div class="skeleton" role="status" aria-label="正在加载"></div>';
   byId("refresh").disabled = true;
   try {
-    if (current === "chat") {
-      const [status, snapshot] = await Promise.all([api("runtime"), api("services")]);
+    if (current === "chat" || current === "debug") {
+      const formal = current === "chat";
+      const [status, snapshot, library] = await Promise.all([api("runtime"), formal ? studio("threads") : null, studio("skills")]);
       if (view !== loading) return;
-      showChat(status, snapshot.skills.items);
+      showChat(status, [...library.installed,...library.managed].filter(item=>!library.disabled.includes(item.name)), snapshot);
+    } else if (window.centerPages && Object.hasOwn(window.centerPages,current)) {
+      await renderCenter(current);
+    } else if (Object.hasOwn(studioPages,current)) {
+      await renderStudio(current,view);
+      if (view === loading && current==="home") window.renderLiveWork?.();
     } else if (current === "channels") {
       const [status, snapshot] = await Promise.all([api("runtime"), api("policy")]);
       if (view !== loading) return;
@@ -278,9 +269,9 @@ async function loadPage(forceFocus = false) {
       if (view !== loading) return;
       policy = snapshot; accessPage();
     } else if (current === "jobs") {
-      const [jobs, status] = await Promise.all([api("jobs"), api("runtime")]);
+      const [jobs, status, targets] = await Promise.all([api("jobs"), api("runtime"), studio("tasks", {action:"targets"})]);
       if (view !== loading) return;
-      visibleJobs = jobs; runtime = status; jobsPage();
+      visibleJobs = jobs; runtime = status; jobsPage(targets);
     } else {
       await activityPage(view);
     }
@@ -323,7 +314,7 @@ function servicesPage() {
   let fields;
   let extra = "";
   if (isAssistant) {
-    fields = `${serviceInput("name", "助手名称", current.name, { required: true, hint: "修改名称后需重启服务。" })}<div class="field">
+    fields = `${serviceInput("name", "助手名称", current.name, { required: true, hint: "新名称在下一轮对话生效。" })}<div class="field">
       <label for="service-instructions">角色与回答方式</label>
       <textarea id="service-instructions" name="instructions" rows="7" maxlength="${esc(current.maxLength)}"
         aria-describedby="service-instructions-hint">
@@ -375,7 +366,7 @@ ${esc(current.instructions || current.defaultInstructions)}</textarea>
           <button class="primary" type="submit" id="service-save">${isAssistant ? "保存设定" : `保存${esc(label)}配置`}</button>
           ${["model","transcription"].includes(selectedService) ? '<button type="button" id="test-model">测试连接</button>' : ""}
         </div>
-        ${isAssistant ? "" : `<p class="helper">保存后重启服务生效。${selectedService === "model" ? "测试连接发送一次短模型请求，不会保存配置。" : selectedService === "transcription" ? "测试会发送 1 秒静音，可能产生费用，不保存配置。" : ""}</p>`}
+        ${isAssistant ? "" : `<p class="helper">${selectedService === "model" ? "保存后下一轮生效。" : "保存后重启服务生效。"}${selectedService === "model" ? "测试连接发送一次短模型请求，不会保存配置。" : selectedService === "transcription" ? "测试会发送 1 秒静音，可能产生费用，不保存配置。" : ""}</p>`}
       </div>`, `<div class="actions">${isAssistant ? badge(current.instructions ? "自定义" : "默认设定") : badge(services.databaseDriver === "pglite" ? "本地 PGlite" : "PostgreSQL")}${current.restartRequired ? badge("待重启", "warn") : ""}</div>`)}
     </form>${extra}`;
   addHints(content);
@@ -596,41 +587,6 @@ byId("bot-content").addEventListener("submit", async (event) => {
   }
 });
 
-/** 展示任务详情和最近执行情况。 */
-async function openJob(id) {
-  const job = visibleJobs.find((entry) => entry.id === id);
-  if (!job) return;
-  const dialog = byId("job-detail");
-  byId("job-title").textContent = job.name;
-  const outlet = byId("job-content");
-  outlet.dataset.job = id;
-  outlet.innerHTML = "<p>正在加载运行记录…</p>";
-  dialog.showModal();
-  try {
-    const runs = await api(`jobs/${encodeURIComponent(id)}/runs`);
-    if (!dialog.open || outlet.dataset.job !== id) return;
-    outlet.innerHTML = `<p class="muted">${esc(job.delivery.scope)} · 创建者 ${esc(job.creatorOpenId)}</p>
-      <p class="muted">原会话 ID · ${esc(job.delivery.chatId)}</p>
-      <pre>${esc(job.instruction)}</pre><h2>执行历史</h2>` + table(["计划时间", "运行 ID", "状态", "投递数"], runs.map((run) =>
-      `<td class="compact">${esc(date(run.scheduledAt))}</td><td class="wide">${esc(run.id)}</td>
-      <td>${stateBadge(run.status)}${run.error ? `<div class="helper">${esc(run.error)}</div>` : ""}</td><td>${esc(run.deliveries)}</td>`), "还没有执行记录。");
-  } catch (error) {
-    if (outlet.dataset.job === id) outlet.textContent = error.message;
-  }
-}
-
-/** 在触发即时执行前展示具体任务供确认。 */
-function confirmRun(job) {
-  const dialog = byId("run-confirm");
-  byId("run-description").textContent = `「${job.name}」将进入执行队列，结果会发送到原会话。`;
-  dialog.returnValue = "cancel";
-  dialog.showModal();
-  byId("run-title").focus();
-  return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "run"), { once: true });
-  });
-}
-
 /** 页面刷新后将焦点还给触发操作的控件。 */
 function restoreAction(selector) {
   const control = content.querySelector(selector);
@@ -657,7 +613,7 @@ content.addEventListener("click", async (event) => {
     } catch { showFeedback("复制失败，请手动选择 ID。", true); }
     return;
   }
-  const { access, botConfig, mode, channelTab, jobDetail, job, action, serviceTab } = button.dataset;
+  const { access, botConfig, mode, channelTab, serviceTab } = button.dataset;
   try {
     if (button.dataset.grant) {
       const { grant, request, path, session } = button.dataset;
@@ -696,7 +652,6 @@ content.addEventListener("click", async (event) => {
     if (botConfig) { await openBotSettings(botConfig); return; }
     if (access) { selectedChannel = access; location.hash = "access"; return; }
     if (channelTab) { selectedChannel = channelTab; showFeedback(); accessPage(); restoreAction(`[data-channel-tab="${CSS.escape(channelTab)}"]`); return; }
-    if (jobDetail) { await openJob(jobDetail); return; }
     if (mode) {
       const settings = structuredClone(policy.settings);
       const current = runtime.channels.find((channel) => channel.id === mode);
@@ -706,14 +661,6 @@ content.addEventListener("click", async (event) => {
       await savePolicy(settings);
       showFeedback(settings[mode].enabled ? `${names[mode]}已开启，正在连接。` : `${names[mode]}已关闭，已暂停接收消息和定时任务。`);
       restoreAction(`[data-mode="${CSS.escape(mode)}"]`);
-    } else if (job && action) {
-      const target = visibleJobs.find((entry) => entry.id === job);
-      if (action === "run_now" && (!target || !await confirmRun(target))) return;
-      button.disabled = true;
-      await api(`jobs/${encodeURIComponent(job)}/action`, { method: "POST", body: { action } });
-      await loadPage();
-      showFeedback(action === "run_now" ? "任务已加入执行队列。" : "任务状态已更新。");
-      restoreAction(`[data-job="${CSS.escape(job)}"][data-action="${action === "pause" ? "resume" : action === "resume" ? "pause" : action}"]`);
     }
   } catch (error) { showFeedback(error.message, true); }
   finally { button.disabled = false; }
@@ -750,7 +697,7 @@ content.addEventListener("submit", async (event) => {
       if (!form.isConnected) return;
       services = snapshot;
       servicesPage();
-      serviceFeedback(byId("service-feedback"), section === "assistant" ? "提示词下一轮生效，名称变更需重启。" : "已保存。重启服务后生效。");
+      serviceFeedback(byId("service-feedback"), ["assistant","model"].includes(section) ? "已保存，下一轮生效。" : "已保存。重启服务后生效。");
       restoreAction("#service-save");
     } catch (error) {
       serviceFeedback(output, error.message, true);
@@ -816,6 +763,7 @@ byId("jump").onclick = () => {
   listDestinations();
   palette.showModal();
 };
+byId("more-nav").onclick = () => byId("jump").click();
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) byId("jump").querySelector("kbd").textContent = "Ctrl K";
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) {
@@ -837,3 +785,4 @@ palette.addEventListener("click", event => {
 });
 
 void loadPage();
+window.startNotifications?.();

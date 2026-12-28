@@ -19,7 +19,7 @@ export class BackgroundService {
   origin = "";
   workspace = "";
 
-  constructor(private readonly root: string, private readonly data: string, private readonly crashed: () => void) {}
+  constructor(private readonly root: string, private readonly data: string, private readonly crashed: () => void, private readonly onNotice: (id:string)=>void) {}
 
   authorize(url: string, headers: Record<string, string>) {
     if (this.origin && new URL(url).origin === this.origin) headers["X-LarkMesh-Token"] = this.token;
@@ -44,6 +44,13 @@ export class BackgroundService {
         });
         child.on("message", (message: WorkerEvent) => {
           if (this.child !== child) return;
+          if (message.type === "notice") {
+            if (!Notification.isSupported()) return;
+            const notice=new Notification({title:"LarkMesh", body:message.title});
+            notice.on("click",()=>{ if(this.child===child) this.onNotice(message.id); });
+            notice.show();
+            return;
+          }
           if (message.type === "access") {
             this.requested = true;
             void this.prompt();

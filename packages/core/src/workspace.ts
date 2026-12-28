@@ -32,7 +32,7 @@ export async function validateWorkspaceLocation(directory: string, dataDir: stri
     if (error.code !== "ENOENT") throw error;
     return resolve(dataDir);
   });
-  const reserved = [databaseDirectory(runtime), join(runtime, "pi-agent"), join(runtime, "sessions")];
+  const reserved = [join(runtime, "studio"),databaseDirectory(runtime), join(runtime, "pi-agent"), join(runtime, "sessions")];
   if (inside(root, runtime) || reserved.some(path => inside(path, root))) {
     throw new ConfigError("工作目录不能包含运行数据目录，也不能位于数据库、Pi 会话或配置目录中");
   }
@@ -93,7 +93,7 @@ export class WorkspaceAccess {
     return access;
   }
 
-  onRequest?: () => void;
+  onRequest?: (id:string) => void;
 
   cancelPending() {
     for (const request of this.pending.values()) request.finish(false);
@@ -131,7 +131,7 @@ export class WorkspaceAccess {
       ctx.signal?.addEventListener("abort", cancel, { once: true });
       if (ctx.signal?.aborted) cancel();
       else {
-        this.onRequest?.();
+        this.onRequest?.(id);
         ctx.notify?.("请在本机管理后台「服务配置 → Workspace」审批目录访问。");
       }
     });

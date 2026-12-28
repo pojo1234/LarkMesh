@@ -18,7 +18,7 @@ export const wecomWelcome = (agentName: string) => [
 ].join("\n");
 
 /** 命令入口保持一致，只有渠道独有能力需要补充说明。 */
-export function helpText(name: string, platform: ChannelPlatform) {
+export function helpText(name: string, platform: ChannelPlatform | "web") {
   const feishu = platform === "feishu";
   return [
     `${name} 当前支持：`,
@@ -43,7 +43,7 @@ export function helpText(name: string, platform: ChannelPlatform) {
 export const defaultAssistantInstructions = (agentName: string) => `你是「${agentName}」助手。根据用户的需求提供帮助，回答直接、准确、简洁。`;
 
 /** 合并助手指令和渠道身份，保留工具使用及内容信任边界。 */
-export function conversationInstructions(agentName: string, assistantInstructions?: string, channel?: ChannelPlatform): string {
+export function conversationInstructions(agentName: string, assistantInstructions?: string, channel?: ChannelPlatform | "web"): string {
   return [
     assistantInstructions || defaultAssistantInstructions(agentName),
     ...(channel ? [`当前渠道为${channelNames[channel]}。`] : []),

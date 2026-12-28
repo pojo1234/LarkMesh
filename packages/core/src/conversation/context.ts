@@ -58,7 +58,7 @@ export class MessageContext {
       userText ||= "请描述图片内容。";
     }
 
-    const memoryBlock = conversationPolicy[this.channel.platform].autoMemory ? await this.memoryBlock(userText) : "";
+    const memoryBlock = conversationPolicy[this.channel.platform].autoMemory ? await this.memoryBlock(userText, scope, message.senderOpenId) : "";
     const quoteBlock = message.quote
       ? await this.inlineQuoteContext(message, attachments)
       : await this.quotedContext(message, attachments, scope);
@@ -83,8 +83,8 @@ export class MessageContext {
   }
 
   /** 只注入相关共享记忆，不包含原始会话标识。 */
-  private async memoryBlock(query: string) {
-    const memories = await this.memory.search(query);
+  private async memoryBlock(query: string, scope: string, senderOpenId: string) {
+    const memories = await this.memory.search(query, 8, { scope, senderOpenId, platform: this.channel.platform });
     const text = memories.map(formatMemory).join("\n\n") || "（未检索到相关共享记忆）";
     return `<shared_memory>\n${text}\n</shared_memory>`;
   }

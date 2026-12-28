@@ -26,6 +26,9 @@ const service = new BackgroundService(root, data, () => {
   menu();
   if (smoke) return app.exit(1);
   new Notification({ title: "LarkMesh 后台已停止", body: "从系统托盘重新启动服务。" }).show();
+}, id => {
+  show();
+  if (win && !win.isDestroyed()) win.webContents.send("lm:notice", id);
 });
 
 function show() {

@@ -1,0 +1,120 @@
+.task-nav,
+.task-history-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.task-nav .tabs {
+  margin: 0;
+}
+.task-nav select {
+  width: auto;
+}
+.task-center .jobs .actions {
+  flex-wrap: wrap;
+}
+.task-center .jobs .helper {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 24ch;
+}
+.task-center .jobs button {
+  white-space: nowrap;
+}
+.st-dialog:has(.task-edit) {
+  padding-top: 0;
+}
+.task-edit {
+  gap: 12px;
+}
+.task-edit input,
+.task-edit textarea,
+.task-edit select {
+  scroll-margin-top: 96px;
+}
+.task-edit .primary {
+  scroll-margin-bottom: 12px;
+}
+.task-edit fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.task-edit [hidden] {
+  display: none !important;
+}
+.task-edit input[type="checkbox"] {
+  width: auto;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+.task-review,
+.task-delivery {
+  background: var(--surface-muted);
+  border-radius: var(--panel-radius);
+  margin: 0;
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+.task-review {
+  border-left: 3px solid var(--accent);
+}
+.task-review p {
+  margin: 8px 0 0;
+}
+#job-title,
+#job-content {
+  overflow-wrap: anywhere;
+}
+#job-content .details span:nth-child(odd) {
+  color: var(--secondary);
+}
+#job-content .task-history-heading h2 {
+  margin: 0;
+}
+.task-history-heading {
+  margin-top: 24px;
+}
+.task-history ol {
+  list-style: none;
+  padding: 0 0 0 6px;
+}
+.task-history li {
+  border-inline-start: 1px solid var(--border);
+  position: relative;
+  padding: 0 0 20px 16px;
+}
+.task-history li::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  background: var(--secondary);
+  border-radius: 50%;
+}
+.task-history li:last-child {
+  border-color: transparent;
+}
+.task-history li:has(.good)::before {
+  background: var(--green);
+}
+.task-history li:has(.bad)::before {
+  background: var(--red);
+}
+.task-history p {
+  color: var(--red);
+  margin: 6px 0 0;
+}
+.task-history .helper {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.task-history .actions button {
+  margin-left: auto;
+}

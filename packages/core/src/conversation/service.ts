@@ -225,7 +225,7 @@ export class MessageService {
       return { kind: "status", text: `${status}：${document.title}\nID: ${document.id}` };
     }
     if (text === "/memories" || text.startsWith("/memories ")) {
-      const items = await this.stores.memory.search(text.slice(10));
+      const items = await this.stores.memory.search(text.slice(10), 8, source);
       return {
         kind: "answer",
         text: items.map((item) => `- ${item.title} (${item.kind}, ${item.id})`).join("\n") || "没有找到相关共享记忆。",

@@ -2,7 +2,7 @@
 import type { ChannelPlatform, MessageSource } from "./channels/channel.js";
 
 export interface Activity {
-  channel?: ChannelPlatform;
+  channel?: ChannelPlatform | "web";
   scope?: string;
   reference?: string;
   kind: "message" | "tool" | "scheduled" | "admin";

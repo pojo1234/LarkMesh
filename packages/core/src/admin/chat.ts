@@ -35,13 +35,13 @@ export function parseChat(body: unknown): ChatInput {
   return result;
 }
 
-/** 浏览器停止读取时终止推理，流内错误不透传上游响应或凭据。 */
-export async function streamChat(response: ServerResponse, input: ChatInput, runner: ChatRunner, headers: Record<string, string>) {
+/** 调试断联时终止推理，正式会话只断开订阅。流内错误不透传上游响应或凭据。 */
+export async function streamChat(response: ServerResponse, input: ChatInput, runner: ChatRunner, headers: Record<string, string>, detached = false) {
   if (response.destroyed) return;
   const controller = new AbortController();
   const stop = () => controller.abort();
   response.once("close", stop);
-  const timeout = setTimeout(stop, 180000);
+  const timeout = detached ? undefined : setTimeout(stop, 180000);
   response.writeHead(200, { ...headers, "content-type": "application/x-ndjson; charset=utf-8" });
   response.flushHeaders();
   try {
@@ -50,7 +50,7 @@ export async function streamChat(response: ServerResponse, input: ChatInput, run
     });
   } catch {
     if (!response.destroyed) response.write(JSON.stringify({ type: "error", text: controller.signal.aborted
-      ? "本轮已超时，请缩短问题后重试。" : "调试失败，请检查模型连接、Skill 或附件支持情况。" }) + "\n");
+      ? "本轮已超时，请缩短问题后重试。" : "请求失败，请检查模型连接、Skill 或附件支持情况。" }) + "\n");
   } finally {
     clearTimeout(timeout);
     response.off("close", stop);

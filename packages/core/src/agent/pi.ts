@@ -37,6 +37,7 @@ async function resourceLoader(
   skillsDirs: string[],
   settingsManager: SettingsManager,
   systemPrompt: string,
+  disabled: string[] = [],
 ): Promise<DefaultResourceLoader> {
   // Runtime 只加载项目内受控 Skill，避免个人目录中的指令或工具进入生产 Agent。
   const loader = new DefaultResourceLoader({
@@ -44,6 +45,7 @@ async function resourceLoader(
     agentDir,
     settingsManager,
     additionalSkillPaths: skillsDirs,
+    skillsOverride: base => ({ ...base, skills: base.skills.filter(s => !disabled.includes(s.name)) }),
     noExtensions: true,
     noSkills: true,
     noPromptTemplates: true,
@@ -70,9 +72,15 @@ export class PiAgent implements AgentRuntime {
     private readonly skillsDir: string,
     private readonly conversations: ConversationRepository,
     private readonly createTools: ToolFactory,
-    private readonly systemPrompt: string | ((channel?: ChannelPlatform) => string),
+    private readonly systemPrompt: string | ((channel?: ChannelPlatform | "web") => string),
     private readonly workspace?: Config["workspace"],
     private readonly access?: WorkspaceAccess,
+    private readonly extensions?: {
+      disabled: string[];
+      directory: string;
+      tools(request: AgentTurnRequest): import("../tools/tool.js").ToolDefinition[];
+      usage(channel: string, model: string, tokens: number): void;
+    },
   ) {}
 
   /** 仅将下载后的路径交给 Pi，保留每个附件的引用标记。 */
@@ -153,6 +161,9 @@ export class PiAgent implements AgentRuntime {
       root: this.attachmentRoot(context.latest.scopeId),
       analyze: this.config.vision ? this.analyzePdf.bind(this) : undefined,
     }) : [];
+    if (context && this.extensions && this.access?.mode !== "readonly") {
+      customTools.push(...this.extensions.tools(context.latest));
+    }
     const localTools = context && this.access ? workspaceTools(this.access, {
       session: sessionManager.getSessionId(), signal: context.latest.signal,
       origin: [context.latest.source.platform, context.latest.source.chatId, context.latest.source.senderOpenId].filter(Boolean).join(" · "),
@@ -171,11 +182,12 @@ export class PiAgent implements AgentRuntime {
       resourceLoader: await resourceLoader(
         cwd,
         this.paths.piAgent,
-        skillPaths(this.skillsDir, this.workspace),
+        [...skillPaths(this.skillsDir, this.workspace), ...(this.extensions ? [this.extensions.directory] : [])],
         settingsManager,
         (typeof this.systemPrompt === "function" ? this.systemPrompt(context?.latest.source.platform) : this.systemPrompt)
           + (context && this.access ? "\n工作目录：" + cwd + "。工作成果保存在 outputs，临时文件放 temp。外部路径请用 read、list_files 或 write 申请授权，禁止绕过拒绝。权限模式：" + this.access.mode : "")
           + (debugMemory ? "\n当前为本机 Web Chat 调试。仅支持 memory_search 和 schedule_preview，定时请求请调用预览工具并注明未创建。禁止声称已投递或已修改数据。" : ""),
+        this.extensions?.disabled,
       ),
       sessionManager,
       settingsManager,
@@ -194,6 +206,7 @@ export class PiAgent implements AgentRuntime {
     const stop = () => { void session.abort(); };
     const tools = new Map<string, number>();
     const off = session.subscribe(event => {
+      if (event.type === "turn_end" && event.message.role === "assistant") this.extensions?.usage("debug", event.message.model, event.message.usage?.totalTokens ?? 0);
       if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
         send({ type: "delta", text: event.assistantMessageEvent.delta });
       } else if (event.type === "tool_execution_start") {
@@ -270,11 +283,17 @@ export class PiAgent implements AgentRuntime {
       const answers: string[] = [];
       const toolStarts = new Map<string, number>();
       let previous = "";
+      let tokens = 0;
       let repeats = 0;
       let loopStopped = false;
       unsubscribe = session.subscribe((event) => {
+        if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
+          request.onEvent?.({ type: "delta", text: event.assistantMessageEvent.delta });
+        }
         // 按模型轮次比较整批调用，避免将同一批并行操作误判为多轮循环。
         if (event.type === "turn_end" && event.message.role === "assistant") {
+          tokens += event.message.usage?.totalTokens ?? 0;
+          this.extensions?.usage(request.source.platform, event.message.model, event.message.usage?.totalTokens ?? 0);
           const calls = event.message.content.filter((part) => part.type === "toolCall");
           const guarded = calls.length && (calls.every(({ name }) =>
             ["scheduled_task", "scheduled_result", "send_attachment"].includes(name))
@@ -288,11 +307,13 @@ export class PiAgent implements AgentRuntime {
           }
         }
         if (event.type === "tool_execution_start") {
+          request.onEvent?.({ type: "tool", name: event.toolName, id: event.toolCallId });
           toolStarts.set(event.toolCallId, Date.now());
           onProgress?.(`正在调用工具：${event.toolName}`);
         }
         if (event.type === "tool_execution_end") {
           const started = toolStarts.get(event.toolCallId);
+          request.onEvent?.({ type: "tool", name: event.toolName, id: event.toolCallId, failed: event.isError, elapsed: Date.now() - (started ?? Date.now()) });
           toolStarts.delete(event.toolCallId);
           onToolFinished?.(event.toolName, event.isError, started === undefined ? undefined : Date.now() - started);
         }
@@ -310,7 +331,7 @@ export class PiAgent implements AgentRuntime {
       // steer 可能让 Pi 产生多段 assistant 消息；全部保留，保证原问题和追问不会丢失。
       const text = answers.join("\n\n").trim() || session.getLastAssistantText()?.trim();
       if (!text) throw new Error("模型没有返回文本");
-      return { sessionId: session.sessionId, sessionFile: session.sessionFile, text };
+      return { sessionId: session.sessionId, sessionFile: session.sessionFile, text, tokens };
     } finally {
       signal?.removeEventListener("abort", abort);
       unsubscribe?.();
@@ -327,7 +348,7 @@ export class PiAgent implements AgentRuntime {
 
   /** 生成 Pi 自定义模型注册表；密钥仅放入内存 AuthStorage，不写入 models.json。 */
   private async createRegistry(): Promise<ModelRegistry> {
-    const modelsPath = join(this.paths.piAgent, "models.json");
+    const modelsPath = join(this.paths.piAgent, this.extensions ? stableId(JSON.stringify([this.config.provider,this.config.modelId,this.config.baseUrl,this.config.api,this.config.vision])) + ".json" : "models.json");
     await atomicWrite(modelsPath, JSON.stringify({
       providers: {
         [this.config.provider]: {

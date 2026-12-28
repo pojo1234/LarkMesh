@@ -10,17 +10,18 @@ import type {
 export interface ScheduledRepository {
   readJob(id: string): Promise<ScheduledJob | undefined>;
   listJobs(dueAt?: Date): Promise<ScheduledJob[]>;
-  listJobsInScope(channel: ChannelPlatform, scope: string): Promise<ScheduledJob[]>;
+  listJobsInScope(channel: ChannelPlatform | "web", scope: string): Promise<ScheduledJob[]>;
   insertJob(job: ScheduledJob): Promise<void>;
   updateJobSchedule(job: ScheduledJob, previous: ScheduledJob): Promise<boolean>;
   deleteJob(id: string): Promise<void>;
   readRun(id: string): Promise<ScheduledRun | undefined>;
   updateRun(run: ScheduledRun): Promise<void>;
-  claimRun(run: ScheduledRun, nextRunAt?: Date): Promise<boolean>;
+  claimRun(run: ScheduledRun, nextRunAt?: Date, version?: string): Promise<boolean>;
+  claimRetry?(run: ScheduledRun, failedId: string, version: string): Promise<boolean>;
   /** 按运行记录一次保存全部分段。 */
   writeDelivery(delivery: ScheduledDeliveryRecord): Promise<void>;
   /** 按渠道和消息反查，引用时还需匹配会话。 */
-  readDeliveredRun(channel: ChannelPlatform, messageId: string, scope?: string): Promise<ScheduledRun | undefined>;
+  readDeliveredRun(channel: ChannelPlatform | "web", messageId: string, scope?: string): Promise<ScheduledRun | undefined>;
 }
 
 type JobRow = {
@@ -113,7 +114,7 @@ export class PostgresScheduledStore implements ScheduledRepository {
   }
 
   /** 只加载当前渠道和会话的计划，旧数据缺失渠道时沿用飞书。 */
-  async listJobsInScope(channel: ChannelPlatform, scope: string): Promise<ScheduledJob[]> {
+  async listJobsInScope(channel: ChannelPlatform | "web", scope: string): Promise<ScheduledJob[]> {
     const result = await this.pool.query<JobRow>(
       `SELECT ${jobColumns} FROM larkmesh.automation_job
        WHERE deleted_at IS NULL AND COALESCE(delivery ->> 'channel', 'feishu') = $1 AND delivery ->> 'scope' = $2
@@ -141,8 +142,65 @@ export class PostgresScheduledStore implements ScheduledRepository {
     const result = await this.pool.query(
       `UPDATE larkmesh.automation_job SET enabled = $2, next_run_at = NULLIF($3, '')::timestamptz, updated_at = $4
        WHERE id = $1 AND deleted_at IS NULL AND enabled = $5
-         AND next_run_at IS NOT DISTINCT FROM NULLIF($6, '')::timestamptz`,
-      [job.id, job.enabled, job.nextRunAt, job.updatedAt, previous.enabled, previous.nextRunAt],
+         AND next_run_at IS NOT DISTINCT FROM NULLIF($6, '')::timestamptz
+         AND date_trunc('milliseconds', updated_at) = $7::timestamptz`,
+      [job.id, job.enabled, job.nextRunAt, job.updatedAt, previous.enabled, previous.nextRunAt, previous.updatedAt],
+    );
+    return result.rowCount === 1;
+  }
+
+  /** 仅可编辑名称、指令、启停状态与计划，创建者和会话目标始终沿用原记录。 */
+  async editJob(job: ScheduledJob, version: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE larkmesh.automation_job
+       SET name = $2, instruction = $3, trigger = $4, enabled = $5, next_run_at = $6, updated_at = $7
+       WHERE id = $1 AND deleted_at IS NULL AND date_trunc('milliseconds', updated_at) = $8::timestamptz`,
+      [job.id, job.name, job.instruction, job.schedule, job.enabled, job.nextRunAt, job.updatedAt, version],
+    );
+    return result.rowCount === 1;
+  }
+
+  /** 会话移除前统一停用投递到该会话的所有任务，历史仍可查询。 */
+  async pauseWebJobs(id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE larkmesh.automation_job
+       SET enabled = FALSE, updated_at = greatest(CURRENT_TIMESTAMP, updated_at + interval '1 millisecond')
+       WHERE deleted_at IS NULL AND enabled AND delivery->>'channel' = 'web'
+         AND delivery->>'chatId' = $1 AND delivery->>'scope' = $2`,
+      [id, "web:" + id],
+    );
+  }
+
+  /** 只读展示最近执行时间、状态和投递信息，不回传消息正文或完整异常。 */
+  async timeline(id: string) {
+    const { rows } = await this.pool.query<{ error: string | null }>(
+      `SELECT r.id, r.scheduled_at AS "scheduledAt", r.execution_status AS status, r.started_at AS "startedAt",
+              r.completed_at AS "completedAt", COALESCE(jsonb_array_length(r.delivery->'messages'), 0) AS deliveries,
+              coalesce(r.result_data->>'contextAttached','false') = 'true' AS "contextAttached",
+              CASE WHEN r.execution_status = 'failed' THEN left(r.error_message,500) END AS error,
+              CASE WHEN r.idempotency_key LIKE 'retry:%' THEN substr(r.idempotency_key,7) END AS "retryOf",
+              EXISTS (SELECT 1 FROM larkmesh.automation_run AS other
+                      WHERE other.idempotency_key = 'retry:' || r.id::text) AS retried
+       FROM larkmesh.automation_run AS r WHERE r.job_id = $1 ORDER BY r.started_at DESC LIMIT 50`, [id],
+    );
+    return rows.map(row => ({
+      ...row,
+      error: row.error?.replace(/https?:\/\/\S+|(?:bearer|token|secret|api[_-]?key)[=: ]+\S+/gi, "[已隐藏]") ?? null,
+    }));
+  }
+
+  /** 一条失败记录只允许重试一次。重试独立入账，不覆盖暂停状态或原计划的下次执行时间。 */
+  async claimRetry(run: ScheduledRun, failedId: string, version: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `INSERT INTO larkmesh.automation_run (id, job_id, idempotency_key, scheduled_at, execution_status, started_at)
+       SELECT $1, j.id, $3, $4, 'running', $4
+       FROM larkmesh.automation_job j JOIN larkmesh.automation_run r ON r.job_id = j.id
+       WHERE j.id = $2 AND j.deleted_at IS NULL AND date_trunc('milliseconds', j.updated_at) = $6::timestamptz
+         AND r.id = $5 AND r.execution_status = 'failed'
+         AND NOT EXISTS (SELECT 1 FROM larkmesh.automation_run active WHERE active.job_id = j.id
+                         AND active.execution_status IN ('running','queued'))
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [run.id, run.jobId, run.idempotencyKey, run.startedAt, failedId, version],
     );
     return result.rowCount === 1;
   }
@@ -176,20 +234,22 @@ export class PostgresScheduledStore implements ScheduledRepository {
   }
 
   /** 条件更新锁定到期计划，同一条 SQL 写入执行记录。任一步失败都会回滚。 */
-  async claimRun(run: ScheduledRun, nextRunAt?: Date): Promise<boolean> {
+  async claimRun(run: ScheduledRun, nextRunAt?: Date, version?: string): Promise<boolean> {
     const result = await this.pool.query(
       `WITH advanced AS (
          UPDATE larkmesh.automation_job
          SET enabled = $5::timestamptz IS NOT NULL,
-             next_run_at = COALESCE($5::timestamptz, next_run_at), updated_at = CURRENT_TIMESTAMP
+             next_run_at = COALESCE($5::timestamptz, next_run_at),
+             updated_at = greatest(CURRENT_TIMESTAMP, updated_at + interval '1 millisecond')
          WHERE id = $2 AND enabled AND deleted_at IS NULL AND next_run_at = $4
+           AND ($7::timestamptz IS NULL OR date_trunc('milliseconds', updated_at) = $7::timestamptz)
            AND NOT EXISTS (SELECT 1 FROM larkmesh.automation_run WHERE idempotency_key = $3)
          RETURNING id
        )
        INSERT INTO larkmesh.automation_run
          (id, job_id, idempotency_key, scheduled_at, execution_status, started_at)
        SELECT $1, id, $3, $4, 'running', $6 FROM advanced`,
-      [run.id, run.jobId, run.idempotencyKey, run.scheduledAt, nextRunAt ?? null, run.startedAt],
+      [run.id, run.jobId, run.idempotencyKey, run.scheduledAt, nextRunAt ?? null, run.startedAt, version ?? null],
     );
     return result.rowCount === 1;
   }
@@ -207,7 +267,7 @@ export class PostgresScheduledStore implements ScheduledRepository {
   }
 
   /** 用消息索引直接读取运行结果。引用时限定原会话，旧回执默认属于飞书。 */
-  async readDeliveredRun(channel: ChannelPlatform, messageId: string, scope?: string): Promise<ScheduledRun | undefined> {
+  async readDeliveredRun(channel: ChannelPlatform | "web", messageId: string, scope?: string): Promise<ScheduledRun | undefined> {
     const result = await this.pool.query<RunRow>(
       `SELECT ${runColumns} FROM larkmesh.automation_run
        WHERE delivery @> $3::jsonb AND EXISTS (

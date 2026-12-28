@@ -7,8 +7,15 @@
   <title>LarkMesh 管理后台</title>
   <link rel="stylesheet" href="/admin/console.css">
   <link rel="stylesheet" href="/admin/chat.css">
+  <link rel="stylesheet" href="/admin/studio.css">
+  <script src="/admin/studio.js" defer></script>
   <script src="/admin/chat.js" defer></script>
   <script src="/admin/platform/desktop.js" defer></script>
+  <script src="/admin/tasks.js" defer></script>
+  <link rel="stylesheet" href="/admin/tasks.css">
+  <link rel="stylesheet" href="/admin/market.css">
+  <script src="/admin/center.js" defer></script>
+  <link rel="stylesheet" href="/admin/center.css">
   <script src="/admin/console.js" defer></script>
 </head>
 <body>
@@ -78,6 +85,8 @@ SOFTWARE.
 </symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
 </symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 7 3 9H3c0-2 3-2 3-9M10 21h4"/></symbol>
+  <symbol id="i-browser" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.1m3 0h.1"/></symbol>
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /><line x1="8" x2="16" y1="21" y2="21" /><line x1="12" x2="12" y1="17" y2="21" />
 </symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
@@ -126,12 +135,26 @@ SOFTWARE.
     <aside class="sidebar">
       <div class="brand"><svg width="30" height="30" aria-hidden="true" viewBox="0 0 32 32"><path fill="#0d9488" d="M3 28 10 5l11-3-6 20Z"/><path fill="#14b8a6" d="M3 28 16 17h15l-8 11Z"/><path fill="#08766e" d="M3 28 16 17l-3 11Z"/></svg><span>LarkMesh</span></div>
       <nav aria-label="管理后台">
+        <span class="nav-group">工作</span>
+        <a href="#home" aria-label="工作台"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>工作台</span></a>
+        <a href="#chat" aria-label="Web Chat"><svg class="icon" aria-hidden="true"><use href="#i-messages-square"/></svg><span>Web Chat</span></a>
+        <a href="#sessions"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>会话中心</span></a>
+        <a href="#jobs"><svg class="icon" aria-hidden="true"><use href="#i-calendar-clock"/></svg><span>任务中心</span></a>
+        <a href="#notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span>通知中心</span></a>
+        <span class="nav-group">资源与工具</span>
+        <a href="#files" aria-label="工作文件"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg><span>工作文件</span></a>
+        <a href="#memory" aria-label="记忆管理"><svg class="icon" aria-hidden="true"><use href="#i-brain"/></svg><span>记忆管理</span></a>
+        <a href="#skills" aria-label="Skills"><svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg><span>Skills</span></a>
+        <a href="#mcp" aria-label="MCP 工具"><svg class="icon" aria-hidden="true"><use href="#i-network"/></svg><span>MCP 工具</span></a>
+        <a href="#browser"><svg class="icon" aria-hidden="true"><use href="#i-browser"/></svg><span>浏览器管理</span></a>
+        <span class="nav-group">管理</span>
+        <a href="#models" aria-label="模型管理"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span>模型管理</span></a>
         <a href="#channels"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg><span>渠道状态</span></a>
-        <a href="#chat"><svg class="icon" aria-hidden="true"><use href="#i-messages-square"/></svg><span>对话调试</span></a>
         <a href="#services"><svg class="icon" aria-hidden="true"><use href="#i-settings-2"/></svg><span>服务配置</span></a>
         <a href="#access"><svg class="icon" aria-hidden="true"><use href="#i-shield-check"/></svg><span>访问权限</span></a>
-        <a href="#jobs"><svg class="icon" aria-hidden="true"><use href="#i-calendar-clock"/></svg><span>定时任务</span></a>
+        <a href="#debug"><svg class="icon" aria-hidden="true"><use href="#i-flask-conical"/></svg><span>对话调试</span></a>
         <a href="#activity"><svg class="icon" aria-hidden="true"><use href="#i-logs"/></svg><span>运行记录</span></a>
+        <button type="button" id="more-nav"><svg class="icon" aria-hidden="true"><use href="#i-panel-left"/></svg>更多</button>
       </nav>
       <div class="sidebar-bottom"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg><span>本机管理后台</span></div>
     </aside>
@@ -139,6 +162,7 @@ SOFTWARE.
       <div class="toolbar">
         <button id="collapse" aria-label="折叠侧栏" title="折叠侧栏"><svg class="icon" aria-hidden="true"><use href="#i-panel-left"/></svg></button>
         <button id="jump"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>快速跳转 <kbd>⌘ K</kbd></button>
+        <button id="notice-bell" aria-label="通知中心" title="通知中心"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span hidden></span></button>
         <div id="theme" role="group" aria-label="主题"><button data-theme="light" title="浅色" aria-label="浅色"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></button><button data-theme="dark" title="深色" aria-label="深色"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button><button data-theme="auto" title="跟随系统" aria-label="跟随系统"><svg class="icon" aria-hidden="true"><use href="#i-monitor"/></svg></button></div>
       </div>
       <header class="page-head">

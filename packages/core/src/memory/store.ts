@@ -8,7 +8,18 @@ import { atomicWrite, readText, WriteQueue } from "../storage.js";
 
 type MemoryKind = "daily" | "durable";
 
+export type Visibility = "shared" | "user" | "conversation";
+type Reader = Pick<MessageSource, "platform" | "scope" | "senderOpenId">;
+function visible(doc: MemoryDocument, reader?: Reader) {
+  if (!doc.visibility || doc.visibility === "shared") return true;
+  const owner = doc.sources[0];
+  return reader && owner && owner.platform === reader.platform &&
+    (doc.visibility === "conversation" ? reader.scope === owner.scope :
+      Boolean(reader.senderOpenId && reader.senderOpenId === owner.senderOpenId));
+}
 interface MemoryDocument {
+  pinned?: boolean;
+  visibility?: Visibility;
   id: string;
   title: string;
   kind: MemoryKind;
@@ -27,6 +38,7 @@ export function formatMemory(document: MemoryDocument): string {
 }
 
 interface RememberInput {
+  visibility?: Visibility;
   title?: string;
   body: string;
   kind: MemoryKind;
@@ -91,6 +103,7 @@ export class MemoryStore {
     private readonly dailyDir: string,
     private readonly durablePath: string,
     private readonly readOnly = false,
+    private readonly personal?: MemoryStore,
   ) {}
 
   private readonly writes = new WriteQueue();
@@ -98,6 +111,8 @@ export class MemoryStore {
   /** 每日记忆可能晋升为长期记忆，两者的查重和写入必须一起排队。 */
   remember(input: RememberInput): Promise<RememberResult> {
     if (this.readOnly) return Promise.reject(new Error("工作区为只读，不能写入共享记忆"));
+    if (input.visibility === "user" && !input.source.senderOpenId) throw new Error("缺少用户标识");
+    if (this.personal && input.visibility && input.visibility !== "shared") return this.personal.remember(input);
     return this.writes.run(this.durablePath, () => this.save(input));
   }
 
@@ -113,7 +128,7 @@ export class MemoryStore {
 
     const normalized = normalizedBody(body);
     const existing = (await this.readActive()).find(
-      ({ document }) => normalizedBody(document.body) === normalized,
+      ({ document }) => visible(document, input.source) && (document.visibility ?? "shared") === (input.visibility ?? "shared") && normalizedBody(document.body) === normalized,
     );
     if (existing) {
       if (!existing.document.sources.some((source) =>
@@ -135,7 +150,7 @@ export class MemoryStore {
     const document: MemoryDocument = {
       id: randomUUID(),
       title: (input.title?.trim() || body.split("\n", 1)[0]!).replace(/\s+/g, " ").slice(0, 80),
-      kind: input.kind,
+      kind: input.kind, visibility: input.visibility,
       status: "active",
       createdAt: now,
       updatedAt: now,
@@ -147,17 +162,42 @@ export class MemoryStore {
   }
 
   /** 使用轻量关键词命中和更新时间排序检索记忆，避免 MVP 阶段引入向量数据库。 */
-  async search(query: string, limit = 8): Promise<MemoryDocument[]> {
+  async list(): Promise<MemoryDocument[]> {
+    const items = (await this.readActive()).map(item => item.document);
+    return items.concat(await this.personal?.list() ?? []);
+  }
+
+  async change(id: string, action: "edit" | "pin" | "delete", body: string): Promise<void> {
+    if (this.readOnly) throw new Error("工作区只读");
+    return this.writes.run(this.durablePath, async () => {
+      const entry = (await this.readActive()).find(item => item.document.id === id);
+      if (!entry && this.personal) return this.personal.change(id, action, body);
+      if (!entry || entry.start === undefined) throw new Error("未找到可编辑的记忆块");
+      if (action === "delete") return this.updateBlock(entry);
+      const doc = entry.document;
+      if (action === "pin") doc.pinned = !doc.pinned;
+      else {
+        if (!body.trim() || body.length > 8000 || /<!-- \/?larkmesh-memory/.test(body) || SENSITIVE_VALUE.test(body)) throw new Error("记忆内容无效");
+        doc.body = body.trim();
+        doc.title = doc.body.split("\n")[0]!.slice(0,80);
+      }
+      doc.updatedAt = new Date().toISOString();
+      await this.updateBlock(entry, block(doc));
+    });
+  }
+
+  async search(query: string, limit = 8, reader?: Reader): Promise<MemoryDocument[]> {
     const terms = [...grams(query)];
     const listAll = !query.trim();
     if (!listAll && !terms.length) return [];
     const hits = [];
-    for (const { document } of await this.readActive()) {
+    for (const document of await this.list()) {
+      if (!visible(document, reader)) continue;
       const text = listAll ? "" : `${document.title}\n${document.body}`.toLowerCase();
       const score = terms.reduce((sum, term) => sum + Number(text.includes(term)), 0);
       if (listAll || score) hits.push({ document, score });
     }
-    return hits.sort((a, b) => b.score - a.score || b.document.updatedAt.localeCompare(a.document.updatedAt))
+    return hits.sort((a, b) => Number(!!b.document.pinned) - Number(!!a.document.pinned) || b.score - a.score || b.document.updatedAt.localeCompare(a.document.updatedAt))
       .slice(0, limit).map(({ document }) => document);
   }
 

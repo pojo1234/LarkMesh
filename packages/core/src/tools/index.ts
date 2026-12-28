@@ -25,10 +25,18 @@ export function createToolFactory({ memory, jobs, selections, gateway, readOnly 
   return (current, workspace, pdf) => {
     const request = current();
     const interactive = !request.scheduled;
+    if (request.source.platform === "web") {
+      const source = () => current().source;
+      const tools: ToolDefinition[] = memoryTools(memory, source).filter(t => !readOnly || t.name !== "memory_write");
+      if (interactive) tools.push(...scheduledTools(jobs, source));
+      if (pdf) tools.push(createReadPdfTool(pdf.root, pdf.analyze));
+      return tools;
+    }
+    const platform = request.source.platform;
     /** 校验排队期间的连接状态，工具装配后还要防止同一机器人换凭据。 */
     const activeChannel = (expected?: ToolChannel) => {
       current().signal?.throwIfAborted();
-      const active = gateway(request.source.platform);
+      const active = gateway(platform);
       if (request.isCurrent?.() === false || (expected && active !== expected)) {
         throw new Error("渠道连接已变更，请重新发起请求");
       }

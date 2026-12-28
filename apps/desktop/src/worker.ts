@@ -12,7 +12,7 @@ process.parentPort.on("message", async ({ data }: { data: WorkerCommand }) => {
   try {
     runtime = startRuntime({
       host: "127.0.0.1", port: 0, databaseDriver: "pglite", dataDir: data.dataDir,
-    }, { token: data.token, onAccessRequest: () => send({ type: "access" }) });
+    }, { token: data.token, onNotification: (id,title)=>send({type:"notice",id,title}), onAccessRequest: () => send({ type: "access" }) });
     const { port, workspace } = await runtime;
     send({ type: "ready", port, workspace });
   } catch (error) {

@@ -13,7 +13,15 @@ import { ChannelLifecycle } from "./channels/lifecycle.js";
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import { PiAgent } from "./agent/pi.js";
-import { DisabledAgent } from "./agent/runtime.js";
+import { TaskCenter } from "./admin/task-center.js";
+import { Notifications } from "./admin/notifications.js";
+import { SessionCenter } from "./admin/session-center.js";
+import { Studio } from "./admin/studio.js";
+import { Models } from "./admin/models.js";
+import { WebChat } from "./admin/web-chat.js";
+import { WorkspaceBrowser } from "./admin/files.js";
+import { ConfigError } from "./config.js";
+import { DisabledAgent, type AgentRuntime } from "./agent/runtime.js";
 import { ConfigService } from "./config-service.js";
 import type { EnvConfig } from "./config.js";
 import { validateWorkspace } from "./admin/service-settings.js";
@@ -35,6 +43,7 @@ import { WecomGateway } from "./channels/wecom/client.js";
 export interface RuntimeOptions {
   token?: string;
   onAccessRequest?: () => void;
+  onNotification?: (id:string,title:string)=>void;
 }
 
 export async function startRuntime(env: EnvConfig, options: RuntimeOptions = {}) {
@@ -54,7 +63,7 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
   const paths = await initDataPaths(env.dataDir);
   const rootDir = await initWorkspace(paths, config.workspace?.rootDir);
   const workspaceAccess = await WorkspaceAccess.open(rootDir, config.workspaceMode ?? "workspace", paths.root);
-  workspaceAccess.onRequest = options.onAccessRequest;
+
   const workspace = { rootDir, skillsDir: config.workspace?.skillsDir ?? join(rootDir, "skills") };
   const adminStore = new AdminStore(database);
 
@@ -75,12 +84,34 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
     wecom: WecomGateway;
     dingtalk: DingtalkGateway;
   }>((channel) => console.error("渠道连接启动或关闭失败", { channel }));
-  const recordActivity = adminStore.record.bind(adminStore);
+
   const conversations = new PostgresConversationStore(database);
   const scheduledStore = new PostgresScheduledStore(database);
   const events = new PostgresEventClaimStore(database);
   const scheduledJobs = new ScheduledJobService(scheduledStore);
-  const memory = new MemoryStore(paths.memory, paths.longTermMemory, workspaceAccess.mode === "readonly");
+  const studioRoot = join(paths.root, "studio");
+  const notices = new Notifications(join(studioRoot,"notifications.json"),options.onNotification);
+  await notices.load();
+  workspaceAccess.onRequest = id => {
+    notices.approval(id,"目录访问");
+    options.onAccessRequest?.();
+  };
+  const reporting = new Set<Promise<void>>();
+  const recordActivity: AdminStore["record"] = event => {
+    adminStore.record(event);
+    if (event.kind !== "scheduled" || !event.reference) return;
+    const threadId = event.channel === "web" ? event.scope?.slice(4) : undefined;
+    const completed = event.status === "completed";
+    const work = scheduledStore.readRun(event.reference).then(run => {
+      notices.publish({kind:"scheduled",state:completed?"completed":"failed", threadId, jobId:run?.jobId,
+        title:completed?"定时任务已完成":"定时任务执行失败"});
+    }).catch(()=>console.warn("定时通知读取失败"));
+    reporting.add(work);
+    void work.finally(()=>reporting.delete(work));
+  };
+  const readOnly = workspaceAccess.mode === "readonly";
+  const personal = new MemoryStore(join(studioRoot,"memory"), join(studioRoot,"MEMORY.md"),readOnly);
+  const memory = new MemoryStore(paths.memory, paths.longTermMemory, readOnly,personal);
   const selections = new SelectionRequests();
 
   /** 每次发送重新获取当前连接，避免配置切换后使用旧机器人。 */
@@ -93,17 +124,45 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
   const tools = createToolFactory({
     memory, jobs: scheduledJobs, selections, gateway: currentGateway, readOnly: workspaceAccess.mode === "readonly",
   });
-  const agent = config.pi.enabled
-    ? new PiAgent(
-      config.pi,
-      paths,
-      config.skillsDir,
-      conversations,
-      tools,
-      (channel) => conversationInstructions(config.agentName, services.assistantInstructions, channel),
-      workspace, workspaceAccess,
-    )
-    : new DisabledAgent(config.agentName);
+  const web = new WebChat(join(studioRoot,"threads"),conversations,recordActivity,notices);
+  const tasks = new TaskCenter(scheduledStore, scheduledJobs, web, recordActivity);
+  const sessions = new SessionCenter(database,paths.sessions,web);
+  const models = new Models(database,config,async model => {
+    await services.save("model",{...model,revision:services.describeSections(config).model.revision},config);
+    refreshModel();
+  });
+  const studio: Studio = new Studio(studioRoot,web,models,memory,new WorkspaceBrowser(rootDir,readOnly),
+    () => services.describe(config,workspace).skills.items, id => {
+      if (!id && !config.pi.enabled) throw new ConfigError("请先配置模型");
+      return id ? createAgent(models.get(id)) : agent;
+    }, tasks, notices, sessions, workspaceAccess);
+  await studio.load();
+  function createAgent(model: typeof config.pi) {
+    return new PiAgent(model,paths,config.skillsDir,conversations,tools,
+      channel => conversationInstructions(config.agentName,services.assistantInstructions,channel),
+      workspace, workspaceAccess,studio.extensions);
+  }
+  let primary = config.pi.enabled ? createAgent(config.pi) : undefined;
+  function refreshModel() {
+    config.pi = services.load(env).pi;
+    primary = config.pi.enabled ? createAgent(config.pi) : undefined;
+    reconcileChannels();
+  }
+  const agent: AgentRuntime = {
+    trySteer: request => primary?.trySteer(request),
+    appendExternalContext: async entry => { await primary?.appendExternalContext(entry); },
+    async run(request) {
+      if (!primary) return new DisabledAgent(config.agentName).run();
+      let started = false;
+      const backup = models.fallback && models.get(models.fallback);
+      try {
+        return await primary.run({...request,onEvent(event) { started=true; request.onEvent?.(event); }});
+      } catch (error) {
+        if (started || !backup || request.signal?.aborted || request.isCurrent?.() === false || request.attachments?.length) throw error;
+        return createAgent(backup).run(request);
+      }
+    },
+  };
 
   /** 飞书沿用原有会话标识，企微和钉钉的任务还必须属于当前机器人。 */
   function matchesTarget(channel: ChannelPlatform, chatId: string, scope: string) {
@@ -116,11 +175,12 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
   const scheduler = new ScheduledTaskScheduler(
     scheduledStore,
     new ScheduledTaskRunner(scheduledStore, agent,
-      (target, message) => currentGateway(target.channel).sendScheduled(target, message),
-      (source) => access(source) && matchesTarget(source.platform, source.chatId, source.scope), recordActivity),
-    1_000, (target) => enabled(target.channel) && matchesTarget(target.channel, target.chatId, target.scope),
+      (target, message) => target.channel === "web" ? web.deliver(target.chatId,message.text) : currentGateway(target.channel).sendScheduled(target, message),
+      (source) => source.platform === "web" ? web.exists(source.chatId,source.scope) : access({...source,platform:source.platform}) && matchesTarget(source.platform, source.chatId, source.scope), recordActivity),
+    1_000, (target) => target.channel === "web" ? web.exists(target.chatId,target.scope) : enabled(target.channel) && matchesTarget(target.channel, target.chatId, target.scope),
   );
 
+  tasks.scheduler = scheduler;
   let stopping = false;
   const pending = new Set<Promise<void>>();
 
@@ -174,16 +234,16 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
   /** 根据管理后台的最新开关增量调整连接和调度器。 */
   function reconcileChannels(): void {
     if (stopping) return;
-    let anyEnabled = false;
+
     for (const channel of channels) {
       if (!enabled(channel)) {
         disableChannel(channel);
         continue;
       }
-      anyEnabled = true;
+
       connections.enable(channel, gatewayFactories[channel], startChannel);
     }
-    if (config.pi.enabled && anyEnabled) scheduler.start();
+    if (config.pi.enabled) scheduler.start();
     else void scheduler.stop();
   }
 
@@ -196,7 +256,13 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
   const admin = createAdminHandler({
     workspaceAccess,
     testBot: (channel, input) => testBot(channel, input, config, connections.get("wecom")?.isConnected ?? false),
-    chat: agent instanceof PiAgent ? (input, signal, send) => agent.debugChat(input, signal, send, memory) : undefined,
+    studio,
+    get chat() {
+      const current = primary;
+      const runner: import("./agent/debug.js").ChatRunner | undefined = current ?
+        (input,signal,send) => current.debugChat(input,signal,send,memory) : undefined;
+      return runner;
+    },
     canEnable: configured,
     botSettings: {
       describe: (channel) => describeBotSettings(config, channel, settings.version(channel)),
@@ -212,7 +278,11 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
     },
     serviceSettings: {
       describe: (includeSkills) => includeSkills ? services.describe(config, workspace) : services.describeSections(config),
-      save: (section, input) => services.save(section, input, config),
+      async save(section,input) {
+        await services.save(section,input,config);
+        if (section === "model") refreshModel();
+        if (section === "assistant") config.agentName = services.load(env).agentName;
+      },
       testTranscription: input => services.testTranscription(input),
       testModel: (input) => services.testModel(input, config),
     },
@@ -271,8 +341,11 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
   async function stopRuntime() {
     stopping = true;
     selections.close();
+    await studio.stop();
     workspaceAccess.cancelPending();
     await Promise.allSettled([scheduler.stop(), ...pending]);
+    await Promise.allSettled(reporting);
+    await notices.flush();
     for (const channel of channels) connections.disable(channel);
   }
 

@@ -14,6 +14,7 @@ import { validatePolicy } from "./policy.js";
 interface Dependencies {
   workspaceAccess?: import("../workspace.js").WorkspaceAccess;
   testBot?: (channel: ChannelPlatform, input: Record<string, unknown>) => Promise<unknown>;
+  studio?: import("./studio.js").Studio;
   chat?: ChatRunner;
   canEnable?: (channel: ChannelPlatform) => boolean;
   botSettings?: {
@@ -50,6 +51,13 @@ function json(response: ServerResponse, code: number, body: unknown) {
 }
 
 const assets = new Map([
+  ["/admin/tasks.js", ["tasks.js", "text/javascript"]],
+  ["/admin/tasks.css", ["tasks.css", "text/css"]],
+  ["/admin/market.css", ["market.css", "text/css"]],
+  ["/admin/center.js", ["center.js", "text/javascript"]],
+  ["/admin/center.css", ["center.css", "text/css"]],
+  ["/admin/studio.js", ["studio.js", "text/javascript"]],
+  ["/admin/studio.css", ["studio.css", "text/css"]],
   ["/admin/platform/desktop.js", ["platform/desktop.js", "text/javascript"]],
   ["/admin/feishu.ico", ["feishu.ico", "image/x-icon"]],
   ["/admin/wecom.ico", ["wecom.ico", "image/x-icon"]],
@@ -131,7 +139,24 @@ export function createAdminHandler(deps: Dependencies) {
       const botChannel = channels.find((channel) => path === `/admin/api/channels/${channel}/credentials`);
       const section = serviceSections.find((part) => path === `/admin/api/services/${part}`);
       const testChannel = channels.find(channel => path === `/admin/api/channels/${channel}/test`);
-      if (testChannel && deps.testBot && method === "POST") {
+      if (deps.studio && method === "POST" && path.startsWith("/admin/api/studio/")) {
+        const route = path.slice("/admin/api/studio/".length);
+        const body = await readBody(request, 15_000_000);
+        if (route === "send" || route === "start") {
+          let input;
+          try { input = parseChat({ prompt:body.prompt, history:[], ...(body.file ? {file:body.file} : {}) }); }
+          catch { throw new RequestError(400, "消息或附件格式无效"); }
+          if(route==="start") json(response,202,await deps.studio.launch(body,input));
+          else await streamChat(response,input,deps.studio.runner(body),headers,true);
+        } else {
+          const result = await deps.studio.request(route,body);
+          if (["approve","server","skill","model","upload","thread"].includes(route) || (route === "memory" && body.action)) {
+            const operation = route === "approve" ? (body.ok === true ? "mcp_approved" : "mcp_denied") : "studio_" + route;
+            deps.store.record({ kind:"admin", operation, status:"completed" });
+          }
+          json(response,200,result ?? {});
+        }
+      } else if (testChannel && deps.testBot && method === "POST") {
         json(response, 200, await deps.testBot(testChannel, await readBody(request)));
       } else if (path === "/admin/api/services/transcription/test" && deps.serviceSettings?.testTranscription && method === "POST") {
         json(response, 200, await deps.serviceSettings.testTranscription(await readBody(request)));
@@ -142,7 +167,7 @@ export function createAdminHandler(deps: Dependencies) {
         deps.store.record({ kind: "admin", operation: "workspace_permission", status: "completed" });
         json(response, 200, result);
       } else if (path === "/admin/api/chat" && method === "POST") {
-        if (!deps.chat) throw new RequestError(409, "请启用模型并重启服务");
+        if (!deps.chat) throw new RequestError(409, "请先启用模型");
         const body = await readBody(request, 10_000_000);
         let input;
         try { input = parseChat(body); }
@@ -195,7 +220,7 @@ export function createAdminHandler(deps: Dependencies) {
         const kind = url.searchParams.get("kind");
         const status = url.searchParams.get("status");
         const search = url.searchParams.get("search");
-        if ((channel && !channels.some((value) => value === channel)) ||
+        if ((channel && channel !== "web" && !channels.some((value) => value === channel)) ||
           (kind && !["message", "tool", "scheduled", "admin"].includes(kind)) ||
           (status && !["completed", "failed", "denied"].includes(status)) ||
           (search && search.length > 256)) throw new RequestError(400, "筛选条件无效");
@@ -212,7 +237,7 @@ export function createAdminHandler(deps: Dependencies) {
           if (action !== "pause" && action !== "resume" && action !== "run_now") throw new RequestError(400, "任务操作无效");
           const job = await deps.jobs.readJob(id);
           if (!job) throw new RequestError(404, "任务不存在");
-          const changed = await deps.service.mutateAsAdmin(action, job);
+          const changed = deps.studio && job.delivery.channel === "web" ? await deps.studio.tasks.action(job,action) : await deps.service.mutateAsAdmin(action, job);
           deps.store.record({ kind: "admin", channel: job.delivery.channel, scope: job.delivery.scope, reference: job.id, operation: action, status: "completed" });
           json(response, 200, changed);
         } else throw new RequestError(405, "接口不支持该方法");

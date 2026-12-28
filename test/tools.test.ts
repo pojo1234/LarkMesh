@@ -74,7 +74,7 @@ test("assembles tools by turn capability and reads the latest steer source", asy
       },
     };
     await writeMemory.execute("remember", { kind: "durable", title: "核销规则", content: "核销失败应先检查门店权限" });
-    const remembered = await memory.search("核销规则");
+    const remembered = await memory.search("核销规则", 8, current.source);
     assert.equal(remembered[0]?.sources[0]?.messageId, "om_steer");
     const history = await readHistory.execute("history", { limit: 7 });
     assert.equal(requestedLimit, 7);

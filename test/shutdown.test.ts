@@ -50,3 +50,23 @@ test("shutdown has a deadline when an HTTP connection never finishes", async (t)
   await assert.rejects(stop(), /超时/);
   await finished;
 });
+
+test("关停期间完成的后台页面请求不会被浏览器长连接拖到超时", async (t) => {
+  const server = createServer();
+  server.keepAliveTimeout = 60000;
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const socket = connect(address.port, "127.0.0.1");
+  t.after(() => socket.destroy());
+  await once(socket, "connect");
+  const received = once(server, "request");
+  socket.write("GET /admin HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n");
+  const [,response] = await received;
+  const result = once(socket, "data");
+  const stop = createStop(server, async () => {}, async () => {}, 2000)();
+  response.end("ok");
+  assert.match(String((await result)[0]), /200 OK/);
+  await stop;
+});

@@ -26,7 +26,8 @@ export class ScheduledJobService {
       : await this.store.readDeliveredRun(current.platform, params.messageId!);
     if (!run) throw new Error("没有找到定时任务运行记录");
     const job = await this.store.readJob(run.jobId);
-    if (!job || job.delivery.channel !== current.platform || (job.delivery.scope !== current.scope && job.creatorOpenId !== current.senderOpenId)) {
+    if (!job || job.delivery.channel !== current.platform ||
+      (job.delivery.scope !== current.scope && (current.platform === "web" || job.creatorOpenId !== current.senderOpenId))) {
       throw new Error("无权读取该定时任务结果");
     }
     return run;
@@ -80,7 +81,9 @@ export class ScheduledJobService {
   ) {
     const job = await this.store.readJob(jobId);
     if (!job) throw new Error("定时任务不存在");
-    if (job.delivery.channel !== current.platform || job.creatorOpenId !== current.senderOpenId) {
+    // 各 Web 会话共用 local 身份，工具还需核对会话，防止重新启用已删除会话的任务。
+    if (job.delivery.channel !== current.platform || job.creatorOpenId !== current.senderOpenId ||
+      (current.platform === "web" && job.delivery.scope !== current.scope)) {
       throw new Error("只能操作自己创建的定时任务");
     }
     return this.applyAction(action, job);
@@ -108,7 +111,7 @@ export class ScheduledJobService {
       job.enabled = true;
       job.nextRunAt = initialNextRun(job.schedule, now).toISOString();
     }
-    job.updatedAt = now.toISOString();
+    job.updatedAt = new Date(Math.max(+now, Date.parse(previous.updatedAt) + 1)).toISOString();
     if (!(await this.store.updateJobSchedule(job, previous))) throw new ScheduledConflictError();
     return job;
   }
