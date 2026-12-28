@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import test from "node:test";
-import { createAdminHandler, isLocalAdminRequest } from "../src/admin/http.js";
-import { accessFor, defaultPolicy, validatePolicy } from "../src/admin/policy.js";
-import { ChannelLifecycle } from "../src/channels/lifecycle.js";
+import { createAdminHandler, isLocalAdminRequest } from "../packages/core/src/admin/http.js";
+import { accessFor, defaultPolicy, validatePolicy } from "../packages/core/src/admin/policy.js";
+import { ChannelLifecycle } from "../packages/core/src/channels/lifecycle.js";
 
 test("渠道开关与白名单独立，旧的工具权限配置会被忽略", () => {
   const policy = defaultPolicy();

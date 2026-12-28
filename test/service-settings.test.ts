@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fromConfig, ServiceSettingsStore, validateWorkspace } from "../src/admin/service-settings.js";
-import { ConfigConflict, loadEnvConfig, skillPaths } from "../src/config.js";
-import { conversationInstructions } from "../src/conversation/instructions.js";
+import { fromConfig, ServiceSettingsStore, validateWorkspace } from "../packages/core/src/admin/service-settings.js";
+import { ConfigConflict, loadEnvConfig, skillPaths } from "../packages/core/src/config.js";
+import { conversationInstructions } from "../packages/core/src/conversation/instructions.js";
 
 const env = { DATABASE_URL: "postgresql://localhost/test", PI_MODEL_API_KEY: "existing-key" };
 const model = {

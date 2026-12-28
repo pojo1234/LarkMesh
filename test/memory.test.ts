@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { MemoryStore } from "../src/memory/store.js";
+import { MemoryStore } from "../packages/core/src/memory/store.js";
 
 test("persists and searches shared Markdown memory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-"));

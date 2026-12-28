@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { conversationStore, eventStore, scheduledStore } from "./support/stores.js";
-import { normalizeFeishuMessage } from "../src/channels/feishu/events.js";
-import { DisabledAgent, type AgentRuntime, type AgentTurnRequest } from "../src/agent/runtime.js";
-import type { Channel, IncomingMessage } from "../src/channels/channel.js";
-import { MessageService } from "../src/conversation/service.js";
-import { initDataPaths } from "../src/storage.js";
-import { MemoryStore } from "../src/memory/store.js";
-import type { DataPaths } from "../src/storage.js";
+import { normalizeFeishuMessage } from "../packages/core/src/channels/feishu/events.js";
+import { DisabledAgent, type AgentRuntime, type AgentTurnRequest } from "../packages/core/src/agent/runtime.js";
+import type { Channel, IncomingMessage } from "../packages/core/src/channels/channel.js";
+import { MessageService } from "../packages/core/src/conversation/service.js";
+import { initDataPaths } from "../packages/core/src/storage.js";
+import { MemoryStore } from "../packages/core/src/memory/store.js";
+import type { DataPaths } from "../packages/core/src/storage.js";
 
 /** 建立可由测试显式放行的异步等待点。 */
 function deferred() {

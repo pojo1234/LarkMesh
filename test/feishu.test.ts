@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Readable } from "node:stream";
-import { FeishuGateway } from "../src/channels/feishu/client.js";
+import { FeishuGateway } from "../packages/core/src/channels/feishu/client.js";
 import {
   normalizeBotAddedEvent,
   normalizeFeishuEvent,
   normalizeFeishuMessage,
-} from "../src/channels/feishu/events.js";
-import { conversationScope, detectImageMimeType, readLimitedStream } from "../src/channels/channel.js";
+} from "../packages/core/src/channels/feishu/events.js";
+import { conversationScope, detectImageMimeType, readLimitedStream } from "../packages/core/src/channels/channel.js";
 
 /** 生成群消息回调，可单独覆盖消息类型与内容。 */
 const event = (overrides: Record<string, unknown> = {}) => ({

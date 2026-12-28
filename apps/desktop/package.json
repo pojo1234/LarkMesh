@@ -1,0 +1,17 @@
+{
+  "name": "@larkmesh/desktop",
+  "version": "0.3.0-beta.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@larkmesh/core": "0.3.0-beta.1",
+    "@larkmesh/web": "0.3.0-beta.1",
+    "@larkmesh/shared": "0.3.0-beta.1",
+    "electron-updater": "6.8.11"
+  },
+  "productName": "LarkMesh",
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

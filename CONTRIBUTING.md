@@ -5,7 +5,7 @@
 ## 开发环境
 
 - Node.js 22.12+
-- PostgreSQL
+- PostgreSQL 仅用于服务端集成测试，本地开发可直接使用 PGlite
 - Yarn 1.x
 
 首次安装：
@@ -24,8 +24,8 @@ yarn run check
 - 已有工具和权限能完成的定时报告、提醒、即时通知，通过对话安排，不为每个任务新增计时器或业务分支。
 - 修改应保持小而聚焦。
 - 新功能优先放在所属模块中，不为单个函数额外创建 Service/Manager。
-- 数据库结构变更放入 `db/migrations/`，并说明升级方式。
-- 渠道 SDK 和专属工具放在 `src/channels/<渠道>/`，跨渠道工具统一放在 `src/tools/`。
+- 数据库结构变更放入 `packages/database/migrations/`，并说明升级方式。
+- 渠道 SDK 和专属工具放在 `packages/core/src/channels/<渠道>/`，跨渠道工具统一放在 `packages/core/src/tools/`。
 - Agent 工具需要校验参数、处理错误并保持幂等。
 - 不提交 `.env`、密钥、飞书凭据、会话数据或真实业务数据。
 
@@ -39,7 +39,7 @@ yarn run check
 
 涉及飞书或模型网关时，应补充 mock 测试；不应在测试中连接真实账号或写入真实业务数据。
 
-PostgreSQL 集成测试只使用显式的 `TEST_DATABASE_URL`（可信本地专用测试库，连接不启用 TLS）。先通过 `DATABASE_URL` 指向该测试库执行 `yarn db:init`，再运行测试；未设置测试连接时会跳过集成测试。不要使用生产或共享业务库。GitHub CI 会自动创建测试库、运行初始化并执行集成验证。
+PostgreSQL 集成测试只使用显式的 `TEST_DATABASE_URL`（可信本地专用测试库，连接不启用 TLS）。先通过 `DATABASE_URL` 指向该测试库执行 `yarn db:init`，再运行测试；未设置测试连接时只跳过 PostgreSQL 集成测试，PGlite 测试使用独立临时目录。不要使用生产或共享业务库。GitHub CI 会自动创建测试库、运行初始化并执行集成验证。
 
 ## 提交规范
 

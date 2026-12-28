@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Value } from "typebox/value";
-import { botScopeKind } from "../src/channels/channel.js";
+import { botScopeKind } from "../packages/core/src/channels/channel.js";
 import { conversationStore, scheduledStore } from "./support/stores.js";
-import { PiAgent } from "../src/agent/pi.js";
-import type { AgentRuntime, AgentTurnRequest, ExternalContextEntry } from "../src/agent/runtime.js";
-import { scheduledCommand, scheduledTools } from "../src/tools/scheduled.js";
-import { ScheduledTaskRunner, ScheduledTaskScheduler } from "../src/scheduled/scheduler.js";
-import { initialNextRun } from "../src/scheduled/schedule.js";
-import { ScheduledJobService } from "../src/scheduled/service.js";
-import type { ScheduledDeliveryTarget, ScheduledJob } from "../src/scheduled/types.js";
-import { initDataPaths } from "../src/storage.js";
+import { PiAgent } from "../packages/core/src/agent/pi.js";
+import type { AgentRuntime, AgentTurnRequest, ExternalContextEntry } from "../packages/core/src/agent/runtime.js";
+import { scheduledCommand, scheduledTools } from "../packages/core/src/tools/scheduled.js";
+import { ScheduledTaskRunner, ScheduledTaskScheduler } from "../packages/core/src/scheduled/scheduler.js";
+import { initialNextRun } from "../packages/core/src/scheduled/schedule.js";
+import { ScheduledJobService } from "../packages/core/src/scheduled/service.js";
+import type { ScheduledDeliveryTarget, ScheduledJob } from "../packages/core/src/scheduled/types.js";
+import { initDataPaths } from "../packages/core/src/storage.js";
 
 /** 调用已装配的任务工具，验证真实的参数分派逻辑。 */
 const execute = async (service: ScheduledJobService, name: string, source: () => any, params: unknown) => {

@@ -1,6 +1,6 @@
 /** 仅供 005 一次性导入使用，运行时不再解析旧业务环境变量。 */
 import { resolve } from "node:path";
-import { loadDatabaseConfig, modelApis, thinkingLevels, selected, validateModel, type Config } from "../src/config.js";
+import { loadPostgresConfig, modelApis, thinkingLevels, selected, validateModel, type Config } from "../packages/core/src/config.js";
 
 /** 仅将不区分大小写的 true 解释为启用。 */
 const bool = (value: string | undefined) => value?.toLowerCase() === "true";
@@ -49,7 +49,7 @@ export function loadLegacyConfig(
     agentName,
     host: env.HOST ?? "0.0.0.0",
     port,
-    ...loadDatabaseConfig(env),
+    ...loadPostgresConfig(env),
     dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data"),
     skillsDir: resolve(env.LARKMESH_SKILLS_DIR ?? "skills"),
     workspace: workspaceDir

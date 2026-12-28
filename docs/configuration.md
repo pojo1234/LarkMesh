@@ -1,15 +1,57 @@
 # 配置
 
-服务启动读取以下部署变量。业务配置从 PostgreSQL 加载，旧环境变量和 JSON 文件只供升级脚本使用。
+服务启动读取以下部署变量。业务配置从当前数据库加载，旧环境变量和 JSON 文件只供升级脚本使用。
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
 | `PORT` | `8080` | HTTP 服务端口 |
-| `HOST` | `0.0.0.0` | HTTP 监听地址 |
-| `DATABASE_URL` | 必填 | PostgreSQL 连接串 |
+| `HOST` | 依部署方式 | PGlite 默认监听 127.0.0.1，PostgreSQL 和 Docker 镜像默认监听 0.0.0.0 |
+| `DATABASE_DRIVER` | 自动选择 | 可显式指定 `pglite` 或 `postgres`。Docker 镜像预设 `postgres` |
+| `DATABASE_URL` | PostgreSQL 必填 | 未指定驱动时，设置此项会选择 PostgreSQL，留空字符串会报错 |
 | `DATABASE_SSL_MODE` | `require` | 校验证书的 TLS；`disable` 仅用于可信本地数据库，.env.example 为本地示例 |
-| `LARKMESH_DATA_DIR` | `.data` | Pi 会话、运行状态、目录授权记录 |
+| `LARKMESH_DATA_DIR` | 见下表 | 运行数据根目录，包含 Pi 会话、目录授权记录和嵌入式数据库 |
 | `LARKMESH_DEFAULT_WORKSPACE` | `~/.larkmesh/workspace` | 未指定自定义工作区时使用，Docker 镜像默认使用 `/data/larkmesh/workspace` |
+
+## 数据目录
+
+| 运行模式 | 默认应用数据目录 |
+|---|---|
+| PGlite · macOS | `~/Library/Application Support/LarkMesh` |
+| PGlite · Windows | `%APPDATA%\LarkMesh` |
+| PGlite · Linux | `$XDG_DATA_HOME/larkmesh`，未设置时使用 `~/.local/share/larkmesh` |
+| PostgreSQL | 启动目录下的 `.data`，数据库由 PostgreSQL 管理 |
+| Docker 镜像 | `/data/larkmesh`，需要挂载持久卷 |
+
+`LARKMESH_DATA_DIR` 优先于以上路径。新安装时目录分为两部分。
+
+```text
+应用数据目录/
+├── database/                 PGlite 数据文件，仅嵌入版
+├── sessions/                 Pi 原生会话 JSONL
+├── pi-agent/                 Pi 运行配置
+├── workspace-grants-*.json   按工作区保存的长期授权
+└── .workspace-memory-v1      旧记忆迁移标记
+
+工作区/
+├── MEMORY.md                 长期共享记忆
+├── memory/                   每日记忆
+├── attachments/              消息附件
+├── outputs/                  工作成果
+├── projects/                 项目文件
+├── skills/                   工作区技能
+└── temp/                     临时文件
+```
+
+已有 PostgreSQL 配置时，可在 macOS 或 Linux 运行下列命令单独试用。它覆盖本次进程的部署变量，不修改项目的 .env，也不会读取 PostgreSQL 的模型、机器人或任务。
+
+```bash
+DATABASE_DRIVER=pglite HOST=127.0.0.1 PORT=8081 \
+  LARKMESH_DATA_DIR="$HOME/.larkmesh/preview/data" \
+  LARKMESH_DEFAULT_WORKSPACE="$HOME/.larkmesh/preview/workspace" \
+  corepack yarn start
+```
+
+相同应用数据目录只允许一个 PGlite 进程。异常退出后，确认旧进程已结束，等待一分钟再试。备份前正常停服，整份复制应用数据目录和工作区。PostgreSQL 另外需要数据库备份。恢复时尽量保持相同路径，会话绑定可能包含绝对路径。切换驱动不会同步配置或记录，切换工作区也不会复制记忆。
 
 ## 管理后台
 
@@ -36,7 +78,7 @@
 
 ## 连接测试
 
-机器人配置、模型和语音转写均可用未保存的表单测试。飞书校验应用和机器人身份，钉钉校验令牌，企微验证长连接或复用在线认证状态。接收消息、事件订阅和业务权限仍需在实际渠道验证。模型发送短请求，转写上传一秒静音 WAV，可能产生费用。各渠道教程链接可填入 `src/admin/web/console.js` 的 `setupGuides`，留空时隐藏。
+机器人配置、模型和语音转写均可用未保存的表单测试。飞书校验应用和机器人身份，钉钉校验令牌，企微验证长连接或复用在线认证状态。接收消息、事件订阅和业务权限仍需在实际渠道验证。模型发送短请求，转写上传一秒静音 WAV，可能产生费用。各渠道教程链接可填入 `apps/web/src/console.js` 的 `setupGuides`，留空时隐藏。
 
 ## 飞书
 
@@ -65,7 +107,7 @@
 ## 数据库与启动
 
 `yarn start` 和 `yarn dev` 读取项目根目录的 `.env`。
-`yarn db:init` 读取 `.env`；手动执行 Node.js 或 psql 不会自动加载它。初次使用 `yarn db:init` 初始化空 schema，升级见 [迁移说明](../db/migrations/README.md)。
+`yarn db:init` 读取 `.env`；手动执行 Node.js 或 psql 不会自动加载它。初次使用 `yarn db:init` 初始化空 schema，升级见 [迁移说明](../packages/database/migrations/README.md)。
 
 数据库默认启用 TLS 并校验证书。不要在 URL 中混用 `sslmode`、`sslcert`、`sslkey`、`sslrootcert` 等参数，它们可能覆盖连接池的 TLS 设置；本项目统一使用 `DATABASE_SSL_MODE` 配置。私有 CA 可通过 `NODE_EXTRA_CA_CERTS` 添加信任。
 

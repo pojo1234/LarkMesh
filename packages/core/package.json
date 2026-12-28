@@ -1,0 +1,20 @@
+{
+  "name": "@larkmesh/core",
+  "version": "0.3.0-beta.1",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@alicloud/dingtalk": "2.2.60",
+    "@alicloud/openapi-client": "0.4.15",
+    "@alicloud/tea-util": "1.4.11",
+    "@earendil-works/pi-coding-agent": "0.74.0",
+    "@earendil-works/pi-tui": "0.74.2",
+    "@larksuiteoapi/node-sdk": "1.77.0",
+    "@wecom/aibot-node-sdk": "1.0.7",
+    "cron-parser": "5.4.0",
+    "dingtalk-stream": "2.1.5",
+    "typebox": "1.4.7",
+    "@larkmesh/database": "0.3.0-beta.1",
+    "@larkmesh/shared": "0.3.0-beta.1"
+  }
+}

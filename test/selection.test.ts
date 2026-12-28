@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AgentTurnRequest } from "../src/agent/runtime.js";
-import { SelectionRequests, type SelectionCard } from "../src/interaction/selection.js";
-import { createSelectionTool } from "../src/tools/selection.js";
+import type { AgentTurnRequest } from "../packages/core/src/agent/runtime.js";
+import { SelectionRequests, type SelectionCard } from "../packages/core/src/interaction/selection.js";
+import { createSelectionTool } from "../packages/core/src/tools/selection.js";
 
 const request: AgentTurnRequest = {
   scopeId: "scope",
@@ -73,7 +73,7 @@ test("文字选择只允许同渠道、同会话原提问人按完整名称选�
 });
 
 test("钉钉按桌面回调结构选中服务端选项，并仅结束一张原卡", async () => {
-  const { parseDingtalkSelection } = await import("../src/channels/dingtalk/cards.js");
+  const { parseDingtalkSelection } = await import("../packages/core/src/channels/dingtalk/cards.js");
   const selections = new SelectionRequests();
   const source = { ...request.source, platform: "dingtalk" as const };
   const settled: [string, boolean][] = [];

@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import test from "node:test";
-import { attachmentInfo, saveAttachments } from "../src/conversation/attachments.js";
-import { createSendAttachmentTool } from "../src/tools/attachment.js";
+import { attachmentInfo, saveAttachments } from "../packages/core/src/conversation/attachments.js";
+import { createSendAttachmentTool } from "../packages/core/src/tools/attachment.js";
 
 test("uses original image dimensions even when uploaded as a generic file", () => {
   const data = Buffer.from("89504e470d0a1a0a0000000d49484452000001a4000000c8", "hex");

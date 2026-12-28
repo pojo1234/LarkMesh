@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFeishuTools } from "../src/channels/feishu/tools/index.js";
-import type { FeishuGateway } from "../src/channels/feishu/client.js";
+import { createFeishuTools } from "../packages/core/src/channels/feishu/tools/index.js";
+import type { FeishuGateway } from "../packages/core/src/channels/feishu/client.js";
 
 const execute = async (service: ReturnType<typeof createFeishuTools>, params: unknown) => {
   const tool = service.find((item) => item.name === "feishu_im");

@@ -5,11 +5,11 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { parseChat, streamChat } from "../src/admin/chat.js";
-import { previewTool, type ChatEvent } from "../src/agent/debug.js";
-import { PiAgent } from "../src/agent/pi.js";
-import { MemoryStore } from "../src/memory/store.js";
-import { initDataPaths } from "../src/storage.js";
+import { parseChat, streamChat } from "../packages/core/src/admin/chat.js";
+import { previewTool, type ChatEvent } from "../packages/core/src/agent/debug.js";
+import { PiAgent } from "../packages/core/src/agent/pi.js";
+import { MemoryStore } from "../packages/core/src/memory/store.js";
+import { initDataPaths } from "../packages/core/src/storage.js";
 import { conversationStore } from "./support/stores.js";
 
 test("调试拒绝路径、角色、空消息、非法文件和过长历史", () => {

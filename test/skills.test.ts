@@ -4,7 +4,7 @@ import test from "node:test";
 import { loadSkills, loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { skillPaths } from "../src/config.js";
+import { skillPaths } from "../packages/core/src/config.js";
 
 test("loads the bundled standard skill", () => {
   const result = loadSkillsFromDir({ dir: resolve("skills"), source: "larkmesh" });

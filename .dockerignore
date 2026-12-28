@@ -8,3 +8,4 @@ dist
 test
 .github
 npm-debug.log
+release

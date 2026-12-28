@@ -1,6 +1,6 @@
 {
   "name": "larkmesh",
-  "version": "0.2.0",
+  "version": "0.3.0-beta.1",
   "private": true,
   "description": "Self-hosted Feishu agent runtime with shared memory, scheduled tasks and configurable skills",
   "license": "MIT",
@@ -17,33 +17,31 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist', {recursive:true,force:true})\" && tsc -p tsconfig.json",
-    "start": "node --env-file-if-exists=.env --import tsx src/app.ts",
-    "dev": "node --env-file-if-exists=.env --import tsx --watch src/app.ts",
+    "build": "node scripts/build.mjs",
+    "start": "node --env-file-if-exists=.env --import tsx apps/server/src/main.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx --watch apps/server/src/main.ts",
     "db:migrate-config": "node --env-file-if-exists=.env --import tsx scripts/migrate-config.ts",
     "db:init": "node --env-file-if-exists=.env --import tsx scripts/init-db.ts",
     "test": "node --import tsx --test test/*.test.ts test/wecom/*.test.ts test/dingtalk/*.test.ts",
-    "check": "npm run build && npm test"
-  },
-  "dependencies": {
-    "@alicloud/dingtalk": "2.2.60",
-    "@alicloud/openapi-client": "0.4.15",
-    "@alicloud/tea-util": "1.4.11",
-    "@earendil-works/pi-coding-agent": "0.74.0",
-    "@earendil-works/pi-tui": "0.74.2",
-    "@larksuiteoapi/node-sdk": "1.77.0",
-    "@wecom/aibot-node-sdk": "1.0.7",
-    "cron-parser": "5.4.0",
-    "dingtalk-stream": "2.1.5",
-    "pg": "8.16.3",
-    "tsx": "4.20.6",
-    "typebox": "1.4.7"
+    "check": "npm run build && npm test",
+    "dev:web": "node --import tsx --watch apps/server/src/main.ts --preview",
+    "dev:desktop": "yarn build && electron dist/apps/desktop/src/main/index.cjs",
+    "build:server": "yarn build",
+    "build:desktop": "yarn build && node scripts/package-desktop.mjs"
   },
   "devDependencies": {
     "@alicloud/tea-typescript": "1.8.0",
     "@types/node": "24.10.1",
     "@types/pg": "8.15.6",
+    "@types/proper-lockfile": "4.1.4",
     "typescript": "5.9.3"
   },
-  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
+  "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "dependencies": {
+    "tsx": "4.20.6"
+  }
 }

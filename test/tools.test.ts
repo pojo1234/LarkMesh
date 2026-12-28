@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { scheduledStore } from "./support/stores.js";
-import type { AgentTurnRequest } from "../src/agent/runtime.js";
-import { MemoryStore } from "../src/memory/store.js";
-import { ScheduledJobService } from "../src/scheduled/service.js";
-import { initDataPaths } from "../src/storage.js";
-import { SelectionRequests } from "../src/interaction/selection.js";
-import { toolResult } from "../src/tools/tool.js";
-import { createToolFactory } from "../src/tools/index.js";
+import type { AgentTurnRequest } from "../packages/core/src/agent/runtime.js";
+import { MemoryStore } from "../packages/core/src/memory/store.js";
+import { ScheduledJobService } from "../packages/core/src/scheduled/service.js";
+import { initDataPaths } from "../packages/core/src/storage.js";
+import { SelectionRequests } from "../packages/core/src/interaction/selection.js";
+import { toolResult } from "../packages/core/src/tools/tool.js";
+import { createToolFactory } from "../packages/core/src/tools/index.js";
 
 test("工具结果只序列化一次，并按序列化后的长度限制输出", () => {
   let count = 0;
@@ -47,7 +47,7 @@ test("assembles tools by turn capability and reads the latest steer source", asy
       "memory_write", "memory_search", "scheduled_task", "scheduled_result", "send_attachment",
     ]);
     const workspace = join(paths.workspaces, "current");
-    await mkdir(workspace);
+    await mkdir(workspace, { recursive: true });
     await writeFile(join(paths.workspaces, "report.txt"), "parent");
     await writeFile(join(workspace, "report.txt"), "current");
     const attachment = factory(() => current, workspace).find((tool) => tool.name === "send_attachment")!;

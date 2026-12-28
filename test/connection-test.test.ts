@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadLegacyConfig } from "../scripts/legacy-config.js";
-import { testBot, testSpeech } from "../src/admin/connection-test.js";
+import { testBot, testSpeech } from "../packages/core/src/admin/connection-test.js";
 
 test("飞书探测验证应用和机器人身份，不返回令牌", async () => {
   const config = loadLegacyConfig({ DATABASE_URL: "postgresql://localhost/test" });

@@ -4,7 +4,11 @@
 
 ## 本地开发
 
-按 [快速开始](../README.md#快速开始) 启动数据库并初始化。Compose 仅提供开发数据库，使用公开测试密码且端口只绑定 127.0.0.1，不应原样用于生产。
+本地试用可不配置数据库，直接按[快速开始](../README.md#快速开始)使用 PGlite。该模式要求单进程和本地持久化文件系统。已有 .env 时请先核对[驱动选择及数据目录](configuration.md#数据目录)。
+
+## PostgreSQL 部署
+
+Compose 仅提供开发数据库，使用公开测试密码且端口只绑定 127.0.0.1，不应原样用于生产。
 
 `corepack yarn db:init` 读取 .env，以事务执行初始建表。已有 schema 会拒绝执行；升级不可通过删除 schema 重来。
 
@@ -12,8 +16,8 @@
 
 1. 安装 Node.js 22.12+ 与锁文件依赖，配置 PostgreSQL 网络、TLS 与凭据。
 2. 初始化空数据库，创建可写的数据目录，确认 Workspace 和 Skill 目录存在。
-3. 已有部署先[迁移旧配置](../db/migrations/README.md)，核对渠道开关和到期任务。
-4. 用进程管理器注入变量并执行 `node --import tsx src/app.ts`；或使用读取项目 .env 的 `corepack yarn start`。
+3. 已有部署先[迁移旧配置](../packages/database/migrations/README.md)，核对渠道开关和到期任务。
+4. 用进程管理器注入变量并执行 `node --import tsx apps/server/src/main.ts`；或使用读取项目 .env 的 `corepack yarn start`。
 5. 从本机管理后台配置模型、机器人和访问白名单，按提示重启。验证飞书事件订阅、API 权限和资源共享范围。
 
 生产数据库使用 require 校验证书；私有 CA 可通过 NODE_EXTRA_CA_CERTS 配置信任，不关闭生产校验。详见 [配置](configuration.md)。
@@ -21,7 +25,7 @@
 ## Docker
 
 ```bash
-docker build -t larkmesh:local .
+docker build -f deploy/Dockerfile -t larkmesh:local .
 docker volume create larkmesh-data
 docker run --rm --name larkmesh \
   --env-file .env \
@@ -31,7 +35,7 @@ docker run --rm --name larkmesh \
   larkmesh:local
 ```
 
-先配置容器可达的数据库并初始化。容器的 127.0.0.1 指向自身，不能直接沿用开发 .env 的宿主回环地址，应使用数据库服务名或实际可达地址。镜像不会在启动时自动迁移。
+先配置容器可达的数据库并初始化。容器的 127.0.0.1 指向自身，不能直接沿用开发 .env 的宿主回环地址，应使用数据库服务名或实际可达地址。镜像默认使用 PostgreSQL，启动时不自动迁移。若设置 `DATABASE_DRIVER=pglite`，启动时会在数据卷内自动初始化和升级。
 
 镜像以非 root 用户运行，包含源代码和标准 Skill；公司 CLI 需自行安装、认证及挂载 Workspace。限制可写目录和网络，不将个人 .env 或业务数据复制进镜像。
 

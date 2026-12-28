@@ -1,11 +1,11 @@
 import { mockDingtalkSdk } from "./sdk.js";
-import { DingtalkOpenApi } from "../../src/channels/dingtalk/openapi.js";
-import { createDingtalkContentTool } from "../../src/channels/dingtalk/tools/content.js";
+import { DingtalkOpenApi } from "../../packages/core/src/channels/dingtalk/openapi.js";
+import { createDingtalkContentTool } from "../../packages/core/src/channels/dingtalk/tools/content.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DingtalkGateway } from "../../src/channels/dingtalk/client.js";
-import { createDingtalkDirectoryTool } from "../../src/channels/dingtalk/tools/directory.js";
-import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "../../src/channels/dingtalk/tools/tables.js";
+import { DingtalkGateway } from "../../packages/core/src/channels/dingtalk/client.js";
+import { createDingtalkDirectoryTool } from "../../packages/core/src/channels/dingtalk/tools/directory.js";
+import { createDingtalkAiTableTool, createDingtalkSheetsTool } from "../../packages/core/src/channels/dingtalk/tools/tables.js";
 
 const source = () => ({
   platform: "dingtalk" as const, senderOpenId: "staff", messageId: "msg", chatId: "cid", chatType: "group", scope: "scope",

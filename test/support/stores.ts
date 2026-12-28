@@ -1,10 +1,10 @@
 /** 单元测试使用独立内存状态。数据库约束和 SQL 由 database.test.ts 在专用库验证。 */
-import type { ChatMode } from "../../src/channels/channel.js";
-import type { EventClaimRepository } from "../../src/conversation/claims.js";
-import type { ConversationRepository, SessionBinding } from "../../src/conversation/repository.js";
-import type { ScheduledRepository } from "../../src/scheduled/store.js";
-import type { ScheduledDeliveryRecord, ScheduledJob, ScheduledRun } from "../../src/scheduled/types.js";
-import { WriteQueue } from "../../src/storage.js";
+import type { ChatMode } from "../../packages/core/src/channels/channel.js";
+import type { EventClaimRepository } from "../../packages/core/src/conversation/claims.js";
+import type { ConversationRepository, SessionBinding } from "../../packages/core/src/conversation/repository.js";
+import type { ScheduledRepository } from "../../packages/core/src/scheduled/store.js";
+import type { ScheduledDeliveryRecord, ScheduledJob, ScheduledRun } from "../../packages/core/src/scheduled/types.js";
+import { WriteQueue } from "../../packages/core/src/storage.js";
 
 /** 已完成的事件保留占位，失败的事件允许重试。 */
 export function eventStore(): EventClaimRepository & { claimed: Set<string> } {

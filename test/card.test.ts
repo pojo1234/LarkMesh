@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildFeishuCard, splitCardText } from "../src/channels/feishu/cards.js";
+import { buildFeishuCard, splitCardText } from "../packages/core/src/channels/feishu/cards.js";
 
 test("builds Feishu Card 2.0 and neutralizes arbitrary links", () => {
   const card = buildFeishuCard({

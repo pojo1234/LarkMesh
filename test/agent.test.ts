@@ -5,10 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { conversationStore } from "./support/stores.js";
 import type { AgentSession, AgentSessionEvent, PromptOptions } from "@earendil-works/pi-coding-agent";
-import { analyzePdf } from "../src/agent/pdf.js";
-import { PiAgent } from "../src/agent/pi.js";
-import type { AgentTurnRequest } from "../src/agent/runtime.js";
-import { initDataPaths } from "../src/storage.js";
+import { analyzePdf } from "../packages/core/src/agent/pdf.js";
+import { PiAgent } from "../packages/core/src/agent/pi.js";
+import type { AgentTurnRequest } from "../packages/core/src/agent/runtime.js";
+import { initDataPaths } from "../packages/core/src/storage.js";
 
 test("steers an active scope and returns one merged answer", async () => {
   const root = await mkdtemp(join(tmpdir(), "larkmesh-agent-steer-"));

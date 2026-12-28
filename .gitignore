@@ -7,3 +7,4 @@ dist/
 .data/
 *.log
 .DS_Store
+release/

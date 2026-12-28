@@ -1,20 +1,20 @@
 import { loadLegacyConfig as loadConfig } from "../scripts/legacy-config.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadDatabaseConfig, loadEnvConfig } from "../src/config.js";
+import { loadPostgresConfig, loadEnvConfig } from "../packages/core/src/config.js";
 
 const database = { DATABASE_URL: "postgresql://test:test@localhost/test" };
 
 test("初始化数据库不依赖模型、机器人或工作区配置", () => {
   const env = { ...database, PI_MODEL_API: "invalid", FEISHU_ENABLED: "true", LARKMESH_WORKSPACE_SKILLS_DIR: "skills" };
-  assert.deepEqual(loadDatabaseConfig(env), { databaseUrl: database.DATABASE_URL, databaseSslMode: "require" });
+  assert.deepEqual(loadPostgresConfig(env), { databaseDriver: "postgres", databaseUrl: database.DATABASE_URL, databaseSslMode: "require" });
   assert.throws(() => loadConfig(env), /LARKMESH_WORKSPACE_DIR/);
 });
 
-test("requires PostgreSQL for structured runtime state", () => {
+test("旧版 005 导入只允许显式 PostgreSQL 配置", () => {
   assert.throws(() => loadConfig({}), /DATABASE_URL/);
-  assert.equal(loadConfig(database).databaseSslMode, "require");
-  assert.equal(loadConfig({ ...database, DATABASE_SSL_MODE: "disable" }).databaseSslMode, "disable");
+  assert.equal(loadPostgresConfig(database).databaseSslMode, "require");
+  assert.equal(loadPostgresConfig({ ...database, DATABASE_SSL_MODE: "disable" }).databaseSslMode, "disable");
   assert.throws(() => loadConfig({ ...database, DATABASE_SSL_MODE: "off" }), /DATABASE_SSL_MODE/);
 });
 
@@ -60,10 +60,10 @@ test("loads an optional Workspace Skill directory when a Workspace is configured
   );
 });
 
-test("运行时只读取五项部署变量，旧业务变量不参与启动校验", () => {
+test("运行时只读取部署变量，旧业务变量不参与启动校验", () => {
   const env = { ...database, PORT: "7000", HOST: "127.0.0.1", LARKMESH_DATA_DIR: "/tmp/larkmesh" };
   assert.deepEqual(loadEnvConfig({ ...env, PI_MODEL_API: "invalid", FEISHU_ENABLED: "true", AGENT_NAME: "" }), {
-    port: 7000, host: "127.0.0.1", dataDir: "/tmp/larkmesh", databaseUrl: database.DATABASE_URL, databaseSslMode: "require",
+    port: 7000, host: "127.0.0.1", dataDir: "/tmp/larkmesh", databaseDriver: "postgres", databaseUrl: database.DATABASE_URL, databaseSslMode: "require",
   });
   assert.throws(() => loadEnvConfig({ ...env, PORT: "0" }), /PORT/);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FeishuDirectory } from "../src/channels/feishu/directory.js";
-import type { FeishuGateway } from "../src/channels/feishu/client.js";
+import { FeishuDirectory } from "../packages/core/src/channels/feishu/directory.js";
+import type { FeishuGateway } from "../packages/core/src/channels/feishu/client.js";
 
 const gateway = (request: (url: string, params: Record<string, unknown>) => unknown) => ({
   async requestBot(_method: string, url: string, params: Record<string, unknown>) { return request(url, params); },

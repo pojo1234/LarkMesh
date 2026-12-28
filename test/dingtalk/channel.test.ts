@@ -3,10 +3,10 @@ import { loadLegacyConfig as loadConfig } from "../../scripts/legacy-config.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { cardComponents, cardMessages, parseDingtalkSelection } from "../../src/channels/dingtalk/cards.js";
-import { DingtalkGateway } from "../../src/channels/dingtalk/client.js";
-import { scopeKey } from "../../src/channels/channel.js";
-import { normalizeDingtalkMessage } from "../../src/channels/dingtalk/events.js";
+import { cardComponents, cardMessages, parseDingtalkSelection } from "../../packages/core/src/channels/dingtalk/cards.js";
+import { DingtalkGateway } from "../../packages/core/src/channels/dingtalk/client.js";
+import { scopeKey } from "../../packages/core/src/channels/channel.js";
+import { normalizeDingtalkMessage } from "../../packages/core/src/channels/dingtalk/events.js";
 
 const config = { enabled: true, clientId: "app", clientSecret: "test-secret", cardsEnabled: true };
 const base = { msgId: "msg", senderStaffId: "staff", senderId: "opaque", chatbotUserId: "bot" };

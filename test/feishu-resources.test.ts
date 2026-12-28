@@ -3,12 +3,12 @@ import { mkdtemp, mkdir, symlink, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { WorkspaceFiles } from "../src/tools/workspace-files.js";
-import { resolveFeishuResource } from "../src/channels/feishu/resources.js";
-import type { FeishuGateway } from "../src/channels/feishu/client.js";
-import { feishuBaseTool } from "../src/channels/feishu/tools/base.js";
-import { feishuContentTool } from "../src/channels/feishu/tools/content.js";
-import { feishuSheetsTool } from "../src/channels/feishu/tools/sheets.js";
+import { WorkspaceFiles } from "../packages/core/src/tools/workspace-files.js";
+import { resolveFeishuResource } from "../packages/core/src/channels/feishu/resources.js";
+import type { FeishuGateway } from "../packages/core/src/channels/feishu/client.js";
+import { feishuBaseTool } from "../packages/core/src/channels/feishu/tools/base.js";
+import { feishuContentTool } from "../packages/core/src/channels/feishu/tools/content.js";
+import { feishuSheetsTool } from "../packages/core/src/channels/feishu/tools/sheets.js";
 
 test("resolves Wiki to the canonical object while preserving the selected table and view", async () => {
   const gateway = {

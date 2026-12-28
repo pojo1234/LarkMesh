@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { createDatabase, verifyDatabase } from "../src/database.js";
-import { PostgresConversationStore } from "../src/conversation/repository.js";
-import { PostgresEventClaimStore } from "../src/conversation/claims.js";
-import { PostgresScheduledStore } from "../src/scheduled/store.js";
-import { ScheduledJobService } from "../src/scheduled/service.js";
+import { createDatabase } from "../packages/database/src/postgres.js";
+import { verifyDatabase, openDatabase } from "../packages/database/src/index.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { PostgresConversationStore } from "../packages/core/src/conversation/repository.js";
+import { PostgresEventClaimStore } from "../packages/core/src/conversation/claims.js";
+import { PostgresScheduledStore } from "../packages/core/src/scheduled/store.js";
+import { ScheduledJobService } from "../packages/core/src/scheduled/service.js";
 
 test("defaults to verified TLS and permits explicit local development without TLS", async () => {
   const secure = createDatabase("postgresql://localhost/test");
@@ -15,11 +19,15 @@ test("defaults to verified TLS and permits explicit local development without TL
   await Promise.all([secure.end(), local.end()]);
 });
 
-test("PostgreSQL stores preserve bindings, event claims and scheduled tasks", {
-  skip: !process.env.TEST_DATABASE_URL,
-}, async () => {
+for (const driver of ["postgres", "pglite"] as const) test(driver + " stores preserve bindings, event claims and scheduled tasks", {
+  skip: driver === "postgres" && !process.env.TEST_DATABASE_URL,
+}, async t => {
   // 仅连接显式配置的测试库，绝不从开发者的 DATABASE_URL 读取业务数据。
-  const pool = createDatabase(process.env.TEST_DATABASE_URL!, "disable");
+  const dataDir = await mkdtemp(join(tmpdir(), "lm-db-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const pool = await openDatabase(driver === "postgres"
+    ? { databaseDriver: driver, databaseUrl: process.env.TEST_DATABASE_URL!, databaseSslMode: "disable", dataDir }
+    : { databaseDriver: driver, dataDir });
   const scope = `test:${randomUUID()}`;
   const key = randomUUID();
   let jobId: string | undefined;

@@ -1,8 +1,8 @@
 import { loadLegacyConfig as loadConfig } from "../scripts/legacy-config.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyBotSettings, describeBotSettings, parseBotSettings } from "../src/admin/bot-settings.js";
-import { sameSettings } from "../src/storage.js";
+import { applyBotSettings, describeBotSettings, parseBotSettings } from "../packages/core/src/admin/bot-settings.js";
+import { sameSettings } from "../packages/core/src/storage.js";
 
 
 test("机器人配置忽略字段顺序和缺失的可选值，凭据或开关变化才需重连", () => {

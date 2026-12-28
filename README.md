@@ -41,16 +41,40 @@ LarkMesh 把飞书消息、Pi Agent、业务工具和定时执行放在一个常
 
 当前后端为 **Pi SDK**，Claude Code、Codex 尚未接入。公司专属能力需要先配置 Skill、CLI、网络和认证，不会仅凭自然语言获得访问权限。
 
+## 桌面版与服务端
+
+同一仓库提供 Electron 桌面版和独立 Node.js 服务，两者共用管理后台、Pi、机器人和定时任务。桌面版默认使用本机 PGlite，关掉窗口后后台仍会运行。通过托盘的「退出 LarkMesh」可完全关闭。
+
+| 命令 | 用途 |
+|---|---|
+| `yarn start` | 启动服务端，读取项目 .env |
+| `yarn dev:web` | 在 8081 端口预览管理后台，使用独立的 .data/preview 目录 |
+| `yarn dev:desktop` | 编译并打开开发版，使用独立的 LarkMesh-dev 目录 |
+| `yarn build:server` | 编译服务端，运行 `node dist/apps/server/src/main.js` |
+| `yarn build:desktop` | 为当前系统构建安装包，输出至 release/ |
+
+参阅[桌面开发与测试包](docs/desktop.md)及[仓库分层](docs/architecture.md)。
+
 ## 快速开始
 
-需要 **Node.js 22.12+、Yarn 1.x 和 PostgreSQL 16+**。以下使用 Docker Compose 启动本地数据库；已有数据库可跳过 Compose 并修改连接配置。
+需要 **Node.js 22.12+ 和 Yarn 1.x**。个人使用可直接启动，PGlite 首次运行会自动建库。
 
 ```bash
 git clone https://github.com/pojo1234/LarkMesh.git
 cd LarkMesh
-cp .env.example .env
 corepack yarn install --frozen-lockfile
-docker compose up -d --wait db
+corepack yarn start
+```
+
+没有配置数据库时，服务只监听本机，数据写入[系统用户数据目录](docs/configuration.md#数据目录)。打开 [管理后台](http://127.0.0.1:8080/admin)，在服务配置中可以看到当前数据库。已有 `DATABASE_URL` 的部署继续使用 PostgreSQL，连接失败时直接报错。切换驱动不会自动迁移数据库。
+
+### 使用 PostgreSQL
+
+长期部署可使用 PostgreSQL 16+。以下命令仅供新安装使用。已有数据库可跳过 Compose 并修改连接配置，保留已有的 .env 和数据目录。
+
+```bash
+cp .env.example .env
+docker compose -f deploy/compose.yaml up -d --wait db
 corepack yarn db:init
 corepack yarn start
 ```
@@ -59,7 +83,7 @@ corepack yarn start
 
 ### 接上模型和飞书
 
-新库请打开 [本机管理后台](http://127.0.0.1:8080/admin)，在「服务配置」中填写并测试模型连接，启用模型并保存，重启服务。在「渠道状态」中配置飞书 App ID 和 App Secret，核对访问权限后开启渠道。已有部署请先按[迁移说明](db/migrations/README.md)导入旧配置。
+新库请打开 [本机管理后台](http://127.0.0.1:8080/admin)，在「服务配置」中填写并测试模型连接，启用模型并保存，重启服务。在「渠道状态」中配置飞书 App ID 和 App Secret，核对访问权限后开启渠道。已有部署请先按[迁移说明](packages/database/migrations/README.md)导入旧配置。
 
 飞书使用长连接，无需公网事件回调。事件订阅和应用权限见下方[渠道权限清单](#渠道权限清单)。群内须 @机器人，图片分析还需视觉模型并开启「视觉能力」。
 
@@ -169,7 +193,7 @@ Agent 可使用 `send_attachment` 将工作区生成的文件或图片发回当�
 
 ## 数据与安全边界
 
-PostgreSQL 保存会话绑定、群模式、事件幂等、任务和执行记录；持久卷保存 Markdown 记忆、Pi JSONL 和工作区。备份与迁移需要保留两部分。
+PGlite 或 PostgreSQL 保存会话绑定、群模式、事件幂等、任务和执行记录；持久卷保存 Markdown 记忆、Pi JSONL 和工作区。备份与迁移需要保留两部分。
 
 默认工作区为用户主目录下的 `~/.larkmesh/workspace`。受限模式下 Bash 需要系统沙箱，完全访问模式下可修改进程可访问的文件。详见[目录授权](docs/configuration.md#工作区与授权)。 可在管理后台配置渠道白名单；部署仍应限制机器人可用范围、系统权限、文件挂载、网络和资源权限。共享记忆对各会话共享。
 
@@ -183,27 +207,27 @@ PostgreSQL 保存会话绑定、群模式、事件幂等、任务和执行记录
 | [部署](docs/deployment.md) | Node.js / Docker、持久化、验收和升级 |
 | [架构](docs/architecture.md) | 模块职责、依赖和状态边界 |
 | [贡献指南](CONTRIBUTING.md) | 开发规范、中文注释和验证要求 |
-| [数据库迁移](db/migrations/README.md) | 初始化与升级 |
+| [数据库迁移](packages/database/migrations/README.md) | 初始化与升级 |
 | [更新日志](CHANGELOG.md) | 版本变化 |
 
 ```bash
 corepack yarn run check
 ```
 
-CI 执行真实 PostgreSQL 集成测试；本地默认不连接数据库。如需运行，为专用测试库设置 `TEST_DATABASE_URL`，不要指向业务库。
+本地默认使用临时目录运行 PGlite 集成测试，CI 还执行 PostgreSQL 集成测试。如需运行，为专用测试库设置 `TEST_DATABASE_URL`，不要指向业务库。
 
 欢迎通过 [Issues](https://github.com/pojo1234/LarkMesh/issues) 反馈或提交 PR。安全问题请按 [安全政策](SECURITY.md) 私密报告。采用 [MIT License](LICENSE)。
 
 ## 管理后台
 
-新库初始化或旧库[升级](db/migrations/README.md)后，在运行服务的电脑上打开 `http://127.0.0.1:8080/admin`，无需登录。管理后台只接受本机直连请求，请勿通过反向代理对外开放。
+新库初始化或旧库[升级](packages/database/migrations/README.md)后，在运行服务的电脑上打开 `http://127.0.0.1:8080/admin`，无需登录。管理后台只接受本机直连请求，请勿通过反向代理对外开放。
 
-- **渠道状态**管理机器人凭据、飞书图片大小上限、钉钉卡片和渠道开关。配置写入 PostgreSQL，已启用的渠道会在凭据或选项改变时重连。关闭渠道会停止接收新消息和领取该渠道的到期任务，并取消等待中的单选。
+- **渠道状态**管理机器人凭据、飞书图片大小上限、钉钉卡片和渠道开关。配置写入当前数据库，已启用的渠道会在凭据或选项改变时重连。关闭渠道会停止接收新消息和领取该渠道的到期任务，并取消等待中的单选。
 - **[对话调试](http://127.0.0.1:8080/admin#chat)** 使用运行中的模型与助手提示词，无需开启 IM。可选 Skill 或使用 `/skill:名称 问题`，支持流式回答、停止生成、切换和删除对话。调试详情展示耗时、Token 和工具调用。仅开放共享记忆搜索与定时计划预览，不提供 Shell、任意文件读取、IM 投递或任务写入。依赖这些工具的 Skill 只能测试提示词部分。
   - 每轮可添加一个 PNG、JPEG、PDF（最多 5 MB，需要视觉能力和模型支持）或 UTF-8 文本（最多 64 KB）。附件仅本轮发送。消息、相关历史和工具结果会提交给当前模型服务。
   - 文本记录与执行摘要放在当前浏览器标签页的 sessionStorage，最多回传最近 10 轮成功问答。新建对话可重置上下文，旧记录仍能从历史中打开。离开页面会中断生成。
 - **访问权限**只保留按渠道配置的用户和会话白名单。Tools 仍按渠道提供，受平台应用和用户权限限制。
 - **定时任务**支持暂停、恢复、立即安排执行、查看指令与运行历史。可通过运行记录页筛选会话、Tool、定时任务和管理操作。工具和会话记录只记元数据，不保存消息正文或工具参数。
-- **服务配置**支持编辑助手名称、提示词、模型、语音转写、Skill 和 Workspace。配置保存在 PostgreSQL，提示词从下一轮生效，其他服务配置在重启后生效。模型测试会发送一次短请求，不写入配置。模型和转写密钥不回显，留空保留当前值。Skill 页面回显目录并列出当前识别的 Skill；Workspace 展示当前工作目录，支持审批和撤销外部目录访问。
+- **服务配置**支持编辑助手名称、提示词、模型、语音转写、Skill 和 Workspace。配置保存在当前数据库，提示词从下一轮生效，其他服务配置在重启后生效。模型测试会发送一次短请求，不写入配置。模型和转写密钥不回显，留空保留当前值。Skill 页面回显目录并列出当前识别的 Skill；Workspace 展示当前工作目录，支持审批和撤销外部目录访问。
 
-详细迁移说明见 [数据库迁移](db/migrations/README.md)。
+详细迁移说明见 [数据库迁移](packages/database/migrations/README.md)。

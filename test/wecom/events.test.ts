@@ -1,9 +1,9 @@
-import { WecomGateway } from "../../src/channels/wecom/client.js";
+import { WecomGateway } from "../../packages/core/src/channels/wecom/client.js";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeWecomMessage } from "../../src/channels/wecom/events.js";
-import { chatKind, scopeKey } from "../../src/channels/channel.js";
-import { messageClaimKey, wecomEnterChatClaimKey } from "../../src/conversation/claims.js";
+import { normalizeWecomMessage } from "../../packages/core/src/channels/wecom/events.js";
+import { chatKind, scopeKey } from "../../packages/core/src/channels/channel.js";
+import { messageClaimKey, wecomEnterChatClaimKey } from "../../packages/core/src/conversation/claims.js";
 import type { BaseMessage } from "@wecom/aibot-node-sdk";
 
 describe("normalizeWecomMessage", () => {

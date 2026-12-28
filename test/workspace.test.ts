@@ -3,8 +3,8 @@ import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { initDataPaths } from "../src/storage.js";
-import { initWorkspace, WorkspaceAccess } from "../src/workspace.js";
+import { initDataPaths } from "../packages/core/src/storage.js";
+import { initWorkspace, WorkspaceAccess } from "../packages/core/src/workspace.js";
 
 test("首次迁移保留原记忆，切换工作区不重复导入", async t => {
   const base = await mkdtemp(join(tmpdir(), "lm-memory-"));

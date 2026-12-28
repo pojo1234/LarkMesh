@@ -1,14 +1,14 @@
 /** 升级已有 004 部署。默认预览，显式 --apply 才提交。 */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { loadEnvConfig, type Config } from "../src/config.js";
-import { createDatabase } from "../src/database.js";
-import { readText } from "../src/storage.js";
-import { channels } from "../src/channels/channel.js";
-import { defaultPolicy, validatePolicy } from "../src/admin/policy.js";
-import { applyBotSettings, parseBotSettings, settingsFor } from "../src/admin/bot-settings.js";
-import { fromConfig, parseGroup, serviceSections, validateWorkspace } from "../src/admin/service-settings.js";
-import { splitBotSettings } from "../src/config-service.js";
+import { loadEnvConfig, type Config } from "../packages/core/src/config.js";
+import { createDatabase } from "../packages/database/src/postgres.js";
+import { readText } from "../packages/core/src/storage.js";
+import { channels } from "../packages/core/src/channels/channel.js";
+import { defaultPolicy, validatePolicy } from "../packages/core/src/admin/policy.js";
+import { applyBotSettings, parseBotSettings, settingsFor } from "../packages/core/src/admin/bot-settings.js";
+import { fromConfig, parseGroup, serviceSections, validateWorkspace } from "../packages/core/src/admin/service-settings.js";
+import { splitBotSettings } from "../packages/core/src/config-service.js";
 import { loadLegacyConfig } from "./legacy-config.js";
 
 const env = loadEnvConfig(process.env);
@@ -23,6 +23,7 @@ async function legacyFile(name: string) {
 }
 
 const apply = process.argv.includes("--apply");
+if (env.databaseDriver !== "postgres") throw new Error("旧版配置迁移仅适用于 PostgreSQL");
 const pool = createDatabase(env.databaseUrl, env.databaseSslMode);
 async function migrate() {
   const client = await pool.connect();
@@ -48,7 +49,7 @@ async function migrate() {
       savedModel: saved.model === undefined ? undefined : parseGroup("model", saved.model, undefined) as Config["pi"],
     });
     const groups = fromConfig(config);
-    const sql = await readFile(new URL("../db/migrations/005_create_config.sql", import.meta.url), "utf8");
+    const sql = await readFile(new URL("../packages/database/migrations/005_create_config.sql", import.meta.url), "utf8");
     if (apply) await client.query(sql.replace(/^BEGIN;\s*/i, "").replace(/COMMIT;\s*$/i, ""));
     for (const section of serviceSections) {
       // 旧后台按整组覆盖，只有原本不在助手文件中的名称需要从环境变量继承。

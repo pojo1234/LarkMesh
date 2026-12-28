@@ -1,0 +1,22 @@
+appId: com.larkmesh.desktop
+productName: LarkMesh
+artifactName: "LarkMesh-${version}-${os}-${arch}.${ext}"
+# PGlite WASM、Pi 工具及 Skill 需要真实的文件路径。
+asar: false
+npmRebuild: false
+publish:
+  provider: github
+  owner: pojo1234
+  repo: LarkMesh
+mac:
+  category: public.app-category.productivity
+  icon: apps/desktop/resources/icon.png
+  target: [dmg, zip]
+win:
+  icon: apps/desktop/resources/icon.png
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
