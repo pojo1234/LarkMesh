@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你愿意为 LarkMesh 做出贡献。请在提交前阅读本指南。
+感谢你愿意为 DoFinch · 松雀做出贡献。请在提交前阅读本指南。
 
 ## 开发环境
 
@@ -11,10 +11,11 @@
 首次安装：
 
 ```bash
-cp .env.example .env
 yarn install --frozen-lockfile
 yarn run check
 ```
+
+本地预览可用 `yarn dev:web`，桌面版使用 `yarn dev:desktop`。如果需要 PostgreSQL，请按[快速开始](README.md#使用-postgresql)配置，避免覆盖已有 `.env`。
 
 ## 开发要求
 
@@ -27,7 +28,7 @@ yarn run check
 - 数据库结构变更放入 `packages/database/migrations/`，并说明升级方式。
 - 渠道 SDK 和专属工具放在 `packages/core/src/channels/<渠道>/`，跨渠道工具统一放在 `packages/core/src/tools/`。
 - Agent 工具需要校验参数、处理错误并保持幂等。
-- 不提交 `.env`、密钥、飞书凭据、会话数据或真实业务数据。
+- 不提交 `.env`、密钥、机器人凭据、会话数据或真实业务数据。
 
 ## 验证
 
@@ -37,7 +38,7 @@ yarn run check
 yarn run check
 ```
 
-涉及飞书或模型网关时，应补充 mock 测试；不应在测试中连接真实账号或写入真实业务数据。
+涉及机器人渠道或模型网关时，应补充 mock 测试。测试中不要连接真实账号或写入真实业务数据。
 
 PostgreSQL 集成测试只使用显式的 `TEST_DATABASE_URL`（可信本地专用测试库，连接不启用 TLS）。先通过 `DATABASE_URL` 指向该测试库执行 `yarn db:init`，再运行测试；未设置测试连接时只跳过 PostgreSQL 集成测试，PGlite 测试使用独立临时目录。不要使用生产或共享业务库。GitHub CI 会自动创建测试库、运行初始化并执行集成验证。
 
@@ -68,4 +69,4 @@ security: 加固工作区访问
 
 ## 安全问题
 
-请不要在公开 Issue 中提交飞书凭据、模型密钥或可利用的生产环境细节。安全报告方式见 [SECURITY.md](SECURITY.md)。
+请不要在公开 Issue 中提交机器人凭据、模型密钥或可利用的生产环境细节。安全报告方式见 [SECURITY.md](SECURITY.md)。

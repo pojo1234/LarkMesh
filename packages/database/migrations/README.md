@@ -1,5 +1,7 @@
 # 数据库迁移
 
+DoFinch · 松雀沿用 `larkmesh` schema、原 SQL 文件名和迁移记录。仅切换品牌无需执行初始化或迁移命令。路径兼容规则见[配置文档](../../../docs/configuration.md#从-larkmesh-升级)。
+
 ## PGlite
 
 首次启动或运行 `yarn db:init` 时，系统在一个事务内应用脚本并记录到 `larkmesh.schema_migration`。后续启动只执行新增脚本，迁移记录与脚本顺序不符时拒绝启动。已发布的脚本不要重命名或改写。升级前停服备份整个应用数据目录和工作区，旧版程序回滚时配套恢复。禁止对 PGlite 使用旧版 PostgreSQL 的 005 配置导入命令。
@@ -20,7 +22,7 @@ corepack yarn db:init
 
 ## 从 004 升级至 005
 
-先备份数据库、旧版程序、环境变量和数据目录，停止旧实例。若尚未安装 004，先应用 `004_create_admin_console.sql`。在原部署目录、原运行环境下执行以下命令。保留原 `.env` 和 `LARKMESH_DATA_DIR`，以便读取原凭据和工作区路径。
+先备份数据库、旧版程序、环境变量和数据目录，停止旧实例。若尚未安装 004，先应用 `004_create_admin_console.sql`。在原部署目录、原运行环境下执行以下命令。保留原 `.env` 和原数据路径（`DOFINCH_DATA_DIR`，兼容 `LARKMESH_DATA_DIR`），以便读取原凭据和工作区路径。
 
 ```bash
 # 只读预览，核对配置来源、渠道开关和访问模式

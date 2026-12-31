@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import dataDirectory from "../../shared/src/data-directory.cjs";
 
 /** 同一进程内按资源键串行执行读改写，互不相关的会话和文件可并行。 */
 export class WriteQueue {
@@ -35,9 +36,14 @@ export function sameSettings(left: object, right: object): boolean {
 
 /** 轻量版数据随系统用户保存，不依赖启动目录。 */
 export function defaultDataDir(env: NodeJS.ProcessEnv, platform = process.platform, home = homedir()) {
-  if (platform === "darwin") return join(home, "Library", "Application Support", "LarkMesh");
-  if (platform === "win32") return join(env.APPDATA || join(home, "AppData", "Roaming"), "LarkMesh");
-  return join(env.XDG_DATA_HOME || join(home, ".local", "share"), "larkmesh");
+  const parent = platform === "darwin" ? join(home, "Library", "Application Support")
+    : platform === "win32" ? env.APPDATA || join(home, "AppData", "Roaming")
+    : env.XDG_DATA_HOME || join(home, ".local", "share");
+  const mixedCase = platform === "darwin" || platform === "win32";
+  return dataDirectory.resolveDataDirectory(
+    join(parent, mixedCase ? "DoFinch" : "dofinch"),
+    join(parent, mixedCase ? "LarkMesh" : "larkmesh"),
+  );
 }
 
 export { databaseDirectory } from "../../shared/src/storage.js";

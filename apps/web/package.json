@@ -1,5 +1,5 @@
 {
-  "name": "@larkmesh/web",
+  "name": "@dofinch/web",
   "version": "0.3.0-beta.1",
   "private": true,
   "type": "module",

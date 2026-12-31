@@ -7,13 +7,13 @@ import { tmpdir } from "node:os";
 import { skillPaths } from "../packages/core/src/config.js";
 
 test("loads the bundled standard skill", () => {
-  const result = loadSkillsFromDir({ dir: resolve("skills"), source: "larkmesh" });
+  const result = loadSkillsFromDir({ dir: resolve("skills"), source: "dofinch" });
   assert.deepEqual(result.diagnostics, []);
   assert.deepEqual(result.skills.map((skill) => skill.name), ["issue-analysis"]);
 });
 
 test("自定义技能目录保留内置排查命令，同名技能仍优先使用自定义版本", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "larkmesh-skills-"));
+  const root = await mkdtemp(resolve(tmpdir(), "dofinch-skills-"));
   try {
     const load = () => loadSkills({ cwd: root, agentDir: root, skillPaths: skillPaths(root), includeDefaults: false }).skills;
     assert.deepEqual(load().map(s => s.name), ["issue-analysis"]);

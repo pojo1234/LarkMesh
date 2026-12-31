@@ -5,7 +5,8 @@ import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadSkills } from "@earendil-works/pi-coding-agent";
 import {
-  bundledIssueSkill, ConfigError, configText, ConfigConflict, modelApis, selected, skillPaths, thinkingLevels, validateModel, type Config, type EnvConfig,
+  bundledIssueSkill, ConfigError, configText, ConfigConflict, defaultAssistantName, modelApis, normalizeAssistantName,
+  selected, skillPaths, thinkingLevels, validateModel, type Config, type EnvConfig,
 } from "../config.js";
 import { defaultAssistantInstructions } from "../conversation/instructions.js";
 import { sameSettings } from "../storage.js";
@@ -94,9 +95,9 @@ export function parseGroup(section: ServiceSection, input: unknown, previous: Gr
           /[\p{Cc}]/u.test(instructions.replace(/[\r\n\t]/g, ""))) {
         throw new ConfigError(`助手设定须为不超过 ${assistantMaxLength} 个字符的文本`);
       }
-      const name = configText(data.name ?? (previous as GroupSettings["assistant"])?.name ?? "LarkMesh", "助手名称", 80);
+      const name = configText(data.name ?? (previous as GroupSettings["assistant"])?.name ?? defaultAssistantName, "助手名称", 80);
       if (!name) throw new ConfigError("请输入助手名称");
-      return { name, instructions: instructions.replace(/\r\n?/g, "\n").trim() };
+      return { name: normalizeAssistantName(name), instructions: instructions.replace(/\r\n?/g, "\n").trim() };
     }
     case "model": return parseModel(data, previous as Model | undefined);
     case "transcription": {

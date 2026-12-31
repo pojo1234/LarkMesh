@@ -7,10 +7,10 @@ import {
 } from "../channel.js";
 import type { SelectionCard } from "../../interaction/selection.js";
 import * as Lark from "@larksuiteoapi/node-sdk";
-import { normalizeBotAddedEvent, normalizeFeishuEvent, normalizeFeishuMessage, record, optionalString } from "./events.js";
+import { normalizeBotAddedEvent, normalizeFeishuEvent, normalizeFeishuMessage, parseFeishuSelection, record, optionalString } from "./events.js";
 import { FeishuDirectory, type FeishuUserSearch } from "./directory.js";
 import { buildFeishuCard, splitCardText } from "./cards.js";
-import type { Config } from "../../config.js";
+import { defaultAssistantName, type Config } from "../../config.js";
 
 type BotInfoResponse = {
   code?: number;
@@ -51,7 +51,7 @@ export class FeishuGateway implements Channel, ToolChannel {
   /** 创建时校验启用状态和凭据，长连接由 start 单独建立。 */
   constructor(
     private readonly config: Config["feishu"],
-    private readonly agentName = "LarkMesh",
+    private readonly agentName: string = defaultAssistantName,
   ) {
     if (!config.enabled || !config.appId || !config.appSecret) throw new Error("飞书未启用或缺少应用凭据");
     this.sdk = new Lark.Client({
@@ -173,12 +173,9 @@ export class FeishuGateway implements Channel, ToolChannel {
     void this.ws.start({
       eventDispatcher: new Lark.EventDispatcher({}).register({
         "card.action.trigger": async (data: unknown) => {
-          type Action = { operator?: { open_id?: string }; action?: { value?: { larkmesh_selection?: string } } };
-          const payload = data as Action & { event?: Action };
-          const action = payload.event ?? payload;
-          const token = action.action?.value?.larkmesh_selection;
-          if (!token || !action.operator?.open_id) return {};
-          const status = handlers.onSelection(action.operator.open_id, token);
+          const selection = parseFeishuSelection(data);
+          if (!selection) return {};
+          const status = handlers.onSelection(selection.userId, selection.token);
           return { toast: {
             type: status === "selected" ? "success" : "warning",
             content: status === "selected" ? "已收到选择" : status === "forbidden" ? "只有发起人可以选择" : "选择已结束",
@@ -208,7 +205,7 @@ export class FeishuGateway implements Channel, ToolChannel {
         ...selection.options.map(({ label, token }) => ({
           tag: "button",
           text: { tag: "plain_text", content: label },
-          behaviors: [{ type: "callback", value: { larkmesh_selection: token } }],
+          behaviors: [{ type: "callback", value: { dofinch_selection: token } }],
         })),
       ] },
     };

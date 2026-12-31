@@ -100,7 +100,7 @@ function startNotifications() {
   byId("notice-bell").onclick = () => {
     location.hash = "notifications";
   };
-  window.larkmeshDesktop?.onNoticeClick(async (id) => {
+  dofinchDesktop?.onNoticeClick(async (id) => {
     try {
       const { items } = await studio("notifications");
       await visitNotice(items.find((item) => item.id === id));
@@ -108,10 +108,18 @@ function startNotifications() {
       location.hash = "notifications";
     }
   });
+  const connection = byId("connection");
+  const state = byId("local-state");
   const tick = async () => {
     try {
-      if (!document.hidden) await updateNotifications();
+      if (!document.hidden) {
+        await updateNotifications();
+        connection.className = "online";
+        state.textContent = "本机服务运行中";
+      }
     } catch {
+      connection.className = "offline";
+      state.textContent = "正在重新连接";
       byId("notice-bell").title = "通知暂不可用，正在重连";
     }
     setTimeout(tick, 2500);

@@ -304,7 +304,8 @@ async function assemble(env: EnvConfig, database: Awaited<ReturnType<typeof open
 
   const server = createServer(async (request, response) => {
     try {
-      if (options.token && request.headers["x-larkmesh-token"] !== options.token) {
+      const token = request.headers["x-dofinch-token"] ?? request.headers["x-larkmesh-token"];
+      if (options.token && token !== options.token) {
         return json(response, 403, { error: "仅允许桌面客户端访问" });
       }
       if (await admin(request, response)) return;

@@ -1,5 +1,5 @@
 {
-  "name": "@larkmesh/core",
+  "name": "@dofinch/core",
   "version": "0.3.0-beta.1",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
     "@alicloud/tea-util": "1.4.11",
     "@earendil-works/pi-coding-agent": "0.74.0",
     "@earendil-works/pi-tui": "0.74.2",
-    "@larkmesh/database": "0.3.0-beta.1",
-    "@larkmesh/shared": "0.3.0-beta.1",
+    "@dofinch/database": "0.3.0-beta.1",
+    "@dofinch/shared": "0.3.0-beta.1",
     "@larksuiteoapi/node-sdk": "1.77.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@wecom/aibot-node-sdk": "1.0.7",

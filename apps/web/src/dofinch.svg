@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>DoFinch · 松雀</title>
+  <defs>
+    <linearGradient id="pine" x1=".18" y1="0" x2=".72" y2="1">
+      <stop stop-color="#30c3a2"/><stop offset=".5" stop-color="#069888"/><stop offset="1" stop-color="#006559"/>
+    </linearGradient>
+    <linearGradient id="wing" x2=".8" y2="1">
+      <stop stop-color="#58e5be"/><stop offset="1" stop-color="#0ca495"/>
+    </linearGradient>
+    <linearGradient id="down" x2=".2" y2="1">
+      <stop offset=".48" stop-color="white"/><stop offset="1" stop-color="#b3eddf"/>
+    </linearGradient>
+    <path id="tile" d="M128 4C73 4 47 4 26 24S4 73 4 128s0 82 21 103 48 21 103 21 82 0 103-21 21-48 21-103-1-84-22-104S183 4 128 4Z"/>
+  </defs>
+  <use href="#tile" fill="url(#pine)" stroke="#00736c" stroke-opacity=".16"/>
+  <use href="#tile" fill="none" stroke="#fff" stroke-opacity=".26" stroke-width="2" transform="translate(2 2) scale(.984)"/>
+  <path fill="#004c4e" opacity=".3" d="m38 202 84-82 73-30 11 12c-12 12-11 23-17 49-10 46-52 65-98 46z"/>
+  <path fill="#fff" d="m56 145-26-54c28 4 45 13 59 28Z"/>
+  <path fill="#ffb03e" d="m187 72 39 18q3 2-1 4l-38 13Z"/>
+  <path fill="url(#down)" d="M35 199c21-11 40-38 56-75l19-43a47 47 0 0 1 90 14c-11 18-6 44-20 69-15 27-47 41-87 28-15 7-33 11-58 7Z"/>
+  <path fill="#063f43" d="M168 84a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/>
+  <circle fill="white" cx="162" cy="81" r="2.7"/>
+  <path fill="#ffae45" d="M192 119c-1 19-6 37-18 53-19 22-43 24-61 22 10-30 33-61 79-75Z"/>
+  <path fill="#007e74" d="M32 199c42-27 42-84 111-84l14 6c-20 53-64 86-125 78Z"/>
+  <path fill="url(#wing)" d="M35 188c28-19 24-93 108-75l14 8c-52 2-62 70-122 67Z"/>
+  <path fill="#f4fffe" d="M44 184c34-4 48-65 113-63-48 11-61 69-113 63Z"/>
+</svg>

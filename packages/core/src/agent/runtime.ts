@@ -1,5 +1,6 @@
 /** 定义会话服务和调度器调用模型的契约，隔离具体 SDK 类型。 */
 import type { MessageSource } from "../channels/channel.js";
+import { defaultAssistantName } from "../config.js";
 
 export interface AgentTurn {
   tokens?: number;
@@ -74,7 +75,7 @@ export interface AgentRuntime {
 /** 模型未启用时提供统一的配置提示。 */
 export class DisabledAgent implements AgentRuntime {
   /** 保留助手名称供未启用模型时的提示使用。 */
-  constructor(private readonly agentName = "LarkMesh") {}
+  constructor(private readonly agentName: string = defaultAssistantName) {}
 
   /** 返回提示，不创建模型会话。 */
   async run(): Promise<AgentTurn> {

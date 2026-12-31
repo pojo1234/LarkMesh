@@ -24,7 +24,7 @@ test("工具结果只序列化一次，并按序列化后的长度限制输出",
 });
 
 test("assembles tools by turn capability and reads the latest steer source", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-tool-factory-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-tool-factory-"));
   try {
     const paths = await initDataPaths(root);
     const memory = new MemoryStore(paths.memory, paths.longTermMemory);

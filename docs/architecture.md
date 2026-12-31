@@ -1,6 +1,6 @@
 # 架构
 
-仓库使用 Yarn Workspaces。桌面和服务端共用同一套 Runtime 与管理页面。桌面窗口关闭时，Electron 主进程持有的独立后台进程继续运行。
+DoFinch 使用 Yarn Workspaces，各工作区包以 `@dofinch/` 为前缀。桌面和服务端共用同一套 Runtime 与管理页面。桌面窗口关闭时，Electron 主进程持有的独立后台进程继续运行。
 
 | 目录 | 边界 |
 |---|---|
@@ -16,9 +16,11 @@
 
 ```mermaid
 flowchart LR
+    W["松雀桌面版、浏览器"] --> H["Web Chat"]
+    H --> A["Pi Agent"]
     F["飞书、企业微信、钉钉"] --> G["各渠道 Gateway"]
     G --> C["会话编排"]
-    C --> A["Pi Agent"]
+    C --> A
     A --> T["Tools"]
     T --> G
     T --> M["Markdown 记忆"]

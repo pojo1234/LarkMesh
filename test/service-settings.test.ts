@@ -26,7 +26,7 @@ function makeStore() {
 }
 
 test("服务配置独立保存，密钥不回显且留空保留，Workspace 不返回路径", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-service-settings-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-service-settings-"));
   try {
     const { store, reopen } = makeStore();
     const active = loadConfig(env);
@@ -74,7 +74,7 @@ test("服务配置独立保存，密钥不回显且留空保留，Workspace 不�
 });
 
 test("模型测试使用当前表单和保存的密钥，遵守 API 协议，不修改配置", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-model-test-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-model-test-"));
   try {
     const { store, reopen } = makeStore();
     const active = loadConfig(env);
@@ -102,7 +102,7 @@ test("模型测试使用当前表单和保存的密钥，遵守 API 协议，不
 });
 
 test("助手设定保存后立即用于系统提示词，支持多行和恢复默认", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-assistant-settings-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-assistant-settings-"));
   try {
     const { store, reopen } = makeStore();
     const active = store.load(loadEnvConfig(env));
@@ -127,7 +127,7 @@ test("助手设定保存后立即用于系统提示词，支持多行和恢复�
 });
 
 test("启动和保存共用工作区校验，技能目录按应用和工作区顺序加载", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-workspace-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-workspace-"));
   try {
     const { store, reopen } = makeStore();
     const active = store.load(loadEnvConfig(env));

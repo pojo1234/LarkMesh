@@ -85,7 +85,7 @@ test("钉钉按桌面回调结构选中服务端选项，并仅结束一张原�
   await Promise.resolve();
   assert.ok(published);
   const payload = JSON.stringify({ a2uiEvent: { action: {
-    name: "larkmesh_selection", context: { actionId: "lmsel:" + published.options[1]!.token },
+    name: "dofinch_selection", context: { actionId: "dfsel:" + published.options[1]!.token },
   } } });
   const event = parseDingtalkSelection({ outTrackId: published.id, userId: "owner", content: payload, value: payload });
   assert.ok(event);

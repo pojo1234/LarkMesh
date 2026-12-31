@@ -1,11 +1,11 @@
 /* 对话与调试信息共用控制台色板。仅消息区和详情区独立滚动。 */
 .chat-page main { display: flex; flex-direction: column; height: 100dvh; min-height: 590px; padding-bottom: 24px; }
-.chat-page .page-head { margin-block: 18px; }
+.chat-page #description { display: none; }
 .chat-page #content { flex: 1; min-height: 0; }
-.chat-shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.chat-shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; margin-bottom: 0; }
 .chat-head, .compose-actions, .inspector h2, .welcome > div:last-child, #thread-list > div { display: flex; align-items: center; gap: 8px; }
 .chat-head { padding: 11px 16px; border-bottom: 1px solid var(--border); }
-.chat-head strong { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.chat-head strong { min-width: 0; flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .chat-head .icon, .welcome button .icon { margin-right: 6px; }
 #inspect, #history, #attach, #send { width: 34px; padding: 0; }
 :is(#inspect,#history) .icon { margin: 0; }
@@ -15,10 +15,16 @@
 #transcript { flex: 1; overflow: auto; padding: 26px clamp(16px,3vw,44px); overscroll-behavior: contain; }
 #transcript:has(.welcome) { display: grid; align-items: center; }
 .welcome { text-align: center; padding-block: 14px; }
-.avatar { display: inline-grid; place-items: center; width: 32px; height: 32px; background: var(--accent-fill); color: var(--accent); border-radius: 10px; }
-.welcome .avatar { width: 60px; height: 60px; border-radius: 19px; }
-.welcome .avatar .icon { width: 32px; height: 32px; }
-.welcome h2 { font-size: 21px; margin-block: 16px 7px; overflow-wrap: anywhere; }
+.avatar { display: inline-block; width: 32px; height: 32px; }
+.welcome .edit-model { display: inline-flex; align-items: center; gap: 7px; color: var(--accent-text); background: var(--accent); padding: 9px 18px; border-radius: 12px; }
+.welcome .edit-model:hover { text-decoration: none; background: var(--accent-hover); }
+.welcome .edit-model .icon { width: 16px; }
+.chat-head button, #history, #inspect { background: transparent; border-color: transparent; color: var(--secondary); }
+.chat-head button:hover, #history:hover, #inspect:hover { background: var(--surface-muted); color: var(--accent); }
+.chat-head #create-thread { color: var(--accent); }
+#send { border-radius: 50%; }
+.welcome .avatar { width: 68px; height: 68px; filter: drop-shadow(0 4px 6px #075b4b22); }
+.welcome h2 { font-size: 25px; letter-spacing: -.03em; margin-block: 16px 7px; overflow-wrap: anywhere; }
 .welcome p, .disabled-model { color: var(--secondary); font-size: 13px; }
 .welcome > div:last-child { justify-content: center; margin-top: 22px; flex-wrap: wrap; }
 .welcome button { font-size: 13px; font-weight: 500; padding: 8px 12px; border-color: var(--border); }
@@ -32,7 +38,8 @@
 .answer { margin-block: 5px; }
 .turn-info { background: none; border: 0; color: var(--secondary); padding: 0; font-size: 12px; font-weight: 400; white-space: normal; }
 .turn-info:hover { color: var(--accent); }
-#composer, .disabled-model { margin: 0 clamp(14px,2vw,30px) 22px; padding: 12px; border-radius: 14px; border: 1px solid var(--control-border); box-shadow: 0 3px 12px #10272408; }
+#composer, .disabled-model { margin: 0 clamp(14px,2vw,30px) 22px; padding: 12px; border-radius: 18px; border: 1px solid var(--control-border); box-shadow: 0 4px 16px #1027240a; }
+.disabled-model { text-align: center; background: var(--surface-muted); border: 0; box-shadow: none; }
 #composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-fill); }
 #question { border: none; resize: none; outline: none; padding: 3px 5px; background: transparent; margin-bottom: 8px; }
 #skill, #attach { border: none; background: var(--surface-muted); color: var(--secondary); font-size: 13px; }
@@ -64,8 +71,7 @@
   .sidebar nav { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 0; }
   .sidebar nav a { font-size: clamp(10px,2.9vw,12px); padding-inline: 0; }
   .chat-page main { height: calc(100dvh - 58px); min-height: 420px; padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
-  .chat-page .page-head { margin: 10px 0; }
-  .chat-page .page-head p { display: none; }
+  .chat-page #content { padding-top: 10px; }
   .chat-head { padding: 9px; font-size: 13px; }
   #create-thread { padding-inline: 9px; font-size: 12px; }
   #composer { padding: 8px; margin: 0 10px 10px; }

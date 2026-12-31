@@ -41,7 +41,7 @@ const message = (messageId: string, text: string): IncomingMessage => ({
 });
 
 test("restores a scope session and /new rotates only that binding", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-service-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-service-"));
   const seenFiles: Array<string | undefined> = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
@@ -67,7 +67,7 @@ test("restores a scope session and /new rotates only that binding", async () => 
 });
 
 test("shows processing and completion reactions without changing the reply flow", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-reaction-"));
   const reactions: string[] = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
@@ -96,7 +96,7 @@ test("shows processing and completion reactions without changing the reply flow"
 });
 
 test("reaction failures do not block message replies", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-fallback-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-reaction-fallback-"));
   const replies: string[] = [];
   const agent: AgentRuntime = {
     async run() {
@@ -117,7 +117,7 @@ test("reaction failures do not block message replies", async () => {
 });
 
 test("replaces the processing reaction with an error reaction when handling fails", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-reaction-error-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-reaction-error-"));
   const reactions: string[] = [];
   const agent: AgentRuntime = {
     async run() { throw new Error("model failed"); },
@@ -142,7 +142,7 @@ test("replaces the processing reaction with an error reaction when handling fail
 });
 
 test("ignores unaddressed group messages before creating dedup state", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-unaddressed-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-unaddressed-"));
   const agent: AgentRuntime = {
     async run() { throw new Error("not used"); },
   };
@@ -160,7 +160,7 @@ test("ignores unaddressed group messages before creating dedup state", async () 
 });
 
 test("loads at most ten quoted messages and stops following the parent chain", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-quotes-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-quotes-"));
   const fetched: string[] = [];
   let prompt = "";
   const agent: AgentRuntime = {
@@ -199,7 +199,7 @@ test("loads at most ten quoted messages and stops following the parent chain", a
 });
 
 test("话题直接引用只带目标附件，不把话题根当作第二条引用，也不跨线程读取", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-thread-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-thread-"));
   const turns: AgentTurnRequest[] = [];
   const downloads: string[] = [];
   const fetched: string[] = [];
@@ -241,7 +241,7 @@ test("话题直接引用只带目标附件，不把话题根当作第二条引�
 });
 
 test("飞书 post 纯附件不会被空消息过滤，多文件保序，读取失败不交给模型猜测", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-post-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-post-"));
   const turns: AgentTurnRequest[] = [];
   const errors: string[] = [];
   try {
@@ -266,7 +266,7 @@ test("飞书 post 纯附件不会被空消息过滤，多文件保序，读取�
 });
 
 test("reads a directly quoted Feishu CSV using the parent resource key", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-quoted-file-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-quoted-file-"));
   const prompts: string[] = [];
   const errors: string[] = [];
   const downloads: string[][] = [];
@@ -313,7 +313,7 @@ test("reads a directly quoted Feishu CSV using the parent resource key", async (
 });
 
 test("downloads and forwards an image from the quoted message", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-quoted-image-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-quoted-image-"));
   let prompt = "";
   const downloaded: string[] = [];
   const agent: AgentRuntime = {
@@ -352,7 +352,7 @@ test("downloads and forwards an image from the quoted message", async () => {
 });
 
 test("binds history reads to the current topic and returns messages chronologically", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-history-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-history-"));
   let historyRequest: { chatId: string; threadId?: string; beforeTime?: string; limit: number; pageToken?: string } | undefined;
   const agent: AgentRuntime = {
     async run(request) {
@@ -396,7 +396,7 @@ test("binds history reads to the current topic and returns messages chronologica
 });
 
 test("passes image bytes separately from the prompt", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-image-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-image-"));
   const prompts: string[] = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
@@ -429,7 +429,7 @@ test("passes image bytes separately from the prompt", async () => {
 });
 
 test("keeps a skill command at the start for Pi native expansion", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-skill-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-skill-"));
   let prompt = "";
   const agent: AgentRuntime = {
     async run(request) {
@@ -451,7 +451,7 @@ test("keeps a skill command at the start for Pi native expansion", async () => {
 });
 
 test("creates a group session and welcome card when the bot joins", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-group-welcome-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-group-welcome-"));
   const sent: string[] = [];
   const agent: AgentRuntime = {
     async run() { throw new Error("not used"); },
@@ -469,7 +469,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
     }, conversations);
     await service.handleWelcome({ eventId: "evt_group", chatId: "oc_group" });
     await service.handleWelcome({ eventId: "evt_group", chatId: "oc_group" });
-    assert.match(sent[0] ?? "", /大家好，我是LarkMesh/);
+    assert.match(sent[0] ?? "", /大家好，我是松雀/);
     assert.equal(sent.length, 1);
     assert.equal((conversations.bindings.get("group:oc_group"))?.sessionId, "pending");
   } finally {
@@ -478,7 +478,7 @@ test("creates a group session and welcome card when the bot joins", async () => 
 });
 
 test("creates one session for the welcome topic in a topic chat", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-topic-welcome-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-topic-welcome-"));
   const agent: AgentRuntime = {
     async run() { throw new Error("not used"); },
   };
@@ -499,7 +499,7 @@ test("creates one session for the welcome topic in a topic chat", async () => {
 });
 
 test("钉钉将引用附件作为当前 Pi 回合的上下文，读取失败仍能回复", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-dingtalk-quote-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-dingtalk-quote-"));
   const prompts: string[] = [];
   const replies: string[] = [];
   const agent: AgentRuntime = {
@@ -537,7 +537,7 @@ test("钉钉将引用附件作为当前 Pi 回合的上下文，读取失败仍�
 });
 
 test("后台白名单拦截普通会话和直接命令，获准的消息进入 Agent", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-admin-access-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-admin-access-"));
   const seen: Array<string | undefined> = [];
   const paths = await initDataPaths(root);
   try {
@@ -567,7 +567,7 @@ test("后台白名单拦截普通会话和直接命令，获准的消息进入 A
 });
 
 test("同一会话从附件准备开始排队，后续消息接续新文件，重置不会被旧回合覆盖", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-session-order-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-session-order-"));
   const started = deferred();
   const finish = deferred();
   const files: Array<string | undefined> = [];
@@ -620,7 +620,7 @@ async function waitFor(condition: () => boolean) {
 }
 
 test("企微进度帧完成后只发送一次最终帧，重复事件不启动新流", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-stream-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-stream-"));
   try {
     const frames: string[] = [];
     const service = createService(await initDataPaths(root), {
@@ -647,7 +647,7 @@ test("企微进度帧完成后只发送一次最终帧，重复事件不启动�
 });
 
 test("关闭模型时的配置提示保留现有会话绑定", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-disabled-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-disabled-"));
   try {
     const conversations = conversationStore();
     const previous = { ...await conversations.ensureBinding("group:oc_group"), sessionId: "s1", sessionFile: "s1.jsonl" };
@@ -726,7 +726,7 @@ test("追问成功合并时不重复执行，排队的重置仍等待首轮结�
 });
 
 test("企微欢迎消息按机器人和用户隔离，与首条私聊共用会话", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-welcome-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-welcome-"));
   try {
     const paths = await initDataPaths(root);
     const conversations = conversationStore();

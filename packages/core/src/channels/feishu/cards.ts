@@ -1,5 +1,6 @@
 /** 将通用回复转换为飞书卡片，处理文本格式和分段。 */
 import type { OutboundMessage } from "../channel.js";
+import { defaultAssistantName } from "../../config.js";
 
 /** 清理纯文本字段中的特殊字符。 */
 const plain = (value: string): string => Array.from(value)
@@ -29,7 +30,7 @@ export const splitCardText = (value: string, maxCharacters = 6_000): string[] =>
 };
 
 /** 将内部消息转换为 Card 2.0；回答保持轻量，状态和错误使用标题区分。 */
-export const buildFeishuCard = (message: OutboundMessage, agentName = "LarkMesh"): object => {
+export const buildFeishuCard = (message: OutboundMessage, agentName: string = defaultAssistantName): object => {
   const text = message.text || "（无内容）";
   const card: Record<string, unknown> = {
     schema: "2.0",

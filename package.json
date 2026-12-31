@@ -1,8 +1,8 @@
 {
-  "name": "larkmesh",
+  "name": "dofinch",
   "version": "0.3.0-beta.1",
   "private": true,
-  "description": "Self-hosted Feishu agent runtime with shared memory, scheduled tasks and configurable skills",
+  "description": "DoFinch · 松雀 — Your open-source AI assistant that gets things done.",
   "license": "MIT",
   "repository": {
     "type": "git",

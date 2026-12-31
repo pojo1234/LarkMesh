@@ -6,6 +6,7 @@ import {
   normalizeBotAddedEvent,
   normalizeFeishuEvent,
   normalizeFeishuMessage,
+  parseFeishuSelection,
 } from "../packages/core/src/channels/feishu/events.js";
 import { conversationScope, detectImageMimeType, readLimitedStream } from "../packages/core/src/channels/channel.js";
 
@@ -20,6 +21,26 @@ const event = (overrides: Record<string, unknown> = {}) => ({
     content: JSON.stringify({ text: "你好" }),
     ...overrides,
   },
+});
+
+test("飞书单选按钮使用 DoFinch 回调，兼容旧按钮并校验选择人", async () => {
+  const gateway = new FeishuGateway({ enabled: true, appId: "test", appSecret: "test", maxImageBytes: 1024 });
+  let content = "";
+  Object.assign(gateway, { requestBot: async (_method: string, _url: string, _params: unknown, data: {content: string}) => {
+    content = data.content;
+  } });
+  await gateway.sendSelection(
+    { platform: "feishu", chatId: "c", chatType: "group", messageId: "m", scope: "group:c" },
+    { id: "card", question: "选择", options: [{ token: "card:1", label: "A" }] },
+  );
+  const { value } = JSON.parse(content).body.elements[1].behaviors[0];
+  assert.deepEqual(value, { dofinch_selection: "card:1" });
+  const operator = { open_id: "owner" };
+  const expected = { userId: "owner", token: "card:1" };
+  assert.deepEqual(parseFeishuSelection({ operator, action: { value } }), expected);
+  assert.deepEqual(parseFeishuSelection({ event: { operator, action: { value: { larkmesh_selection: "card:1" } } } }), expected);
+  assert.equal(parseFeishuSelection({ action: { value } }), undefined);
+  gateway.stop();
 });
 
 test("normalizes Feishu event and separates topic scopes", () => {

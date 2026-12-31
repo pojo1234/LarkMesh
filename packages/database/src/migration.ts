@@ -23,7 +23,12 @@ export async function migrate(db: Database, driver: "postgres" | "pglite") {
     for (const name of files.slice(applied.length)) {
       const sql = await readFile(join(directory, name), "utf8");
       await tx.exec(sql.replace(/^BEGIN;\s*/i, "").replace(/COMMIT;\s*$/i, ""));
-      if (name === "005_create_config.sql") await tx.exec("DROP TABLE larkmesh.admin_policy");
+      if (name === "005_create_config.sql") {
+        await tx.exec("DROP TABLE larkmesh.admin_policy");
+        // 只为刚建表的默认助手设定新名称，历史 SQL 与已有用户的设置保持原样。
+        await tx.query(`UPDATE larkmesh.service_config
+          SET config = jsonb_set(config, '{name}', '"松雀"') WHERE section = 'assistant'`);
+      }
     }
     if (driver === "pglite") {
       if (!applied.length) await tx.exec("CREATE TABLE larkmesh.schema_migration (name text PRIMARY KEY)");

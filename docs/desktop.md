@@ -1,19 +1,19 @@
-# 桌面版
+# DoFinch · 松雀桌面版
 
 在仓库根目录安装 Node.js 22.12+ 和 Yarn 1，执行 `corepack yarn install --frozen-lockfile`。开发时运行 `yarn dev:desktop`。桌面端不自动导入项目 .env、服务端 PostgreSQL 或其他实例的机器人配置。
 
 ## 操作与隔离
 
 - 首次启动从「服务配置」填写模型，在「渠道状态」配置机器人。保存需要重启的配置后，可直接点击重启。
-- 关闭窗口会保留托盘。托盘可打开工作目录、停止或重启后台、检查更新和退出。安装后的登录自启需手动勾选。
+- 关闭窗口会保留托盘。托盘可打开工作目录、停止或重启后台、检查更新。选择「退出松雀」可完全关闭应用。安装后的登录自启需手动勾选。
 - 工作区支持原生目录选择。外部读写申请会弹出系统对话框，默认拒绝。审批和 Web 后台使用同一条申请记录，超时后原操作失效。
-- 发布版数据位于系统应用数据目录下的 LarkMesh。开发版使用 LarkMesh-dev，工作区放在其 workspace 子目录。发布版默认工作区见[配置](configuration.md)。不要同时用两个实例消费同一机器人。
+- 全新安装时，发布版数据位于系统应用数据目录下的 `DoFinch`。开发版使用 `DoFinch-dev`，工作区放在其 `workspace` 子目录。升级时兼容原 `LarkMesh` 和 `LarkMesh-dev` 数据目录。发布版工作区见[配置](configuration.md#从-larkmesh-升级)。不要同时运行新旧版来连接同一个机器人。
 - 主进程以临时令牌访问本机随机端口。渲染页使用沙箱、上下文隔离和专用会话，不能直接访问 Node.js。仅允许目录选择、打开当前工作区、重启三个原生操作。Windows 受限模式下没有可用的命令沙箱，文件工具仍可使用。
 
 ## 构建与验收
 
 在目标平台运行 `yarn build:desktop`。脚本通过锁文件在临时目录安装生产依赖，只打包桌面端、Web、运行库、迁移脚本、内置 Skill 和许可证。不要将私有 Skill 写入待分发的仓库。
 
-`Desktop test packages` 工作流使用 macOS 和 Windows 运行器构建 DMG 和 NSIS EXE。安装包内的应用以 `--smoke-test` 启动时使用全新临时数据，加载窗口，重启后台并退出。测试通过后安装包作为 Actions artifacts 保存 14 天，不会创建 GitHub Release。
+`DoFinch desktop test packages` 工作流使用 macOS 和 Windows 运行器构建 DMG 和 NSIS EXE。安装包内的应用以 `--smoke-test` 启动时使用全新临时数据，加载窗口，重启后台并退出。测试通过后安装包作为 Actions artifacts 保存 14 天，不会创建 GitHub Release。
 
 没有发布证书的 Mac 测试包只做临时签名，没有 Apple 公证。Windows 测试包也可能触发系统信任提示。正式发布应配置开发者证书、公证与签名，在可信签名环境验证后发布。内置更新器定期检查 GitHub 的稳定发行版，用户确认后下载并重启安装。正式更新需要提供对应平台的更新元数据、安装包和 macOS ZIP。Actions 测试附件不会进入更新通道。

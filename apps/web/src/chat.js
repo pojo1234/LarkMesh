@@ -1,11 +1,11 @@
 /** 正式会话由服务端管理。调试摘要仅在当前标签页保存。 */
 let activeWebId = "";
-const chatKey = "larkmesh.debug.v1";
+const chatKey = "dofinch.debug.v1";
 let chatController;
 let chatViewport;
 let debugThreads = [];
 try {
-  const stored = JSON.parse(sessionStorage.getItem(chatKey) || "[]");
+  const stored = JSON.parse(sessionStorage.getItem(chatKey) ?? sessionStorage.getItem("larkmesh.debug.v1") ?? "[]");
   if (Array.isArray(stored)) debugThreads = stored;
 } catch {
   /* 存储不可用时使用内存 */
@@ -92,9 +92,15 @@ function showChat(status, skills, formal) {
           "请用 schedule_preview 模拟每个工作日北京时间 18 点发送日报，列出接下来三次执行时间。",
         ],
       ];
-  const welcome = `<div class="welcome"><div class="avatar">${icon("bot")}</div>
-    <h2>${esc(agentName)}，准备就绪</h2><p>发送一条消息，或选择下方场景${formal ? "开始工作" : "开始调试"}。</p>
+  const welcome = `<div class="welcome"><img class="avatar" src="/admin/dofinch.svg" alt="">
+    <h2>${formal ? "你好，我是" + esc(agentName) : "对话调试"}</h2>
+    <p>${formal ? "今天想让我帮你做什么？" : "在这里试用当前模型，不会向渠道发送消息。"}</p>
     <div>${examples.map(([symbol, label], i) => `<button data-example="${i}">${icon(symbol)}${label}</button>`).join("")}</div></div>`;
+  const firstRun = `<div class="welcome">
+    <img class="avatar" src="/admin/dofinch.svg" alt="">
+    <h2>让工作更轻松。</h2><p lang="en">Your open-source AI assistant that gets things done.</p>
+    <div><a href="#services" class="edit-model">${icon("plus")}连接模型</a></div>
+  </div>`;
   content.innerHTML = `<section class="chat-shell panel">
     <div class="chat-head">
       <button id="history" aria-label="历史对话" title="历史对话">${icon("history")}</button>
@@ -119,7 +125,7 @@ function showChat(status, skills, formal) {
             <button class="primary" type="submit" id="send" aria-label="发送消息" title="发送消息">${icon("arrow-up")}</button>
           </div>
         </form>`
-            : '<p class="disabled-model">模型未启用，请先前往 <a class="edit-model" href="#services">服务配置</a> 启用模型。</p>'
+            : '<p class="disabled-model">还没有启用模型。前往 <a class="edit-model" href="#services">服务配置</a> 添加或启用模型后，即可发送消息。</p>'
         }
       </div>
       <aside class="inspector">
@@ -183,7 +189,7 @@ function showChat(status, skills, formal) {
     turn,
     i,
   ) => `<div class="ask">${turn.file ? `<small>${icon("paperclip")}${esc(turn.file)}</small>` : ""}${esc(turn.question)}</div>
-    <article class="reply"><span class="avatar">${icon("bot")}</span>
+    <article class="reply"><img class="avatar" src="/admin/dofinch.svg" alt="">
       <div><strong>${esc(agentName)}</strong><div class="answer">${formatReply(turn.answer)}</div>
       ${turn.error ? `<div class="chat-error">${esc(turn.error)}</div>` : ""}
       <div class="reply-actions"><button class="turn-info" data-turn="${i}">${icon("activity")}${esc(turn.state)} · ${esc(duration(turn.ms))} · ${turn.tools.length} 次工具调用</button>
@@ -191,7 +197,7 @@ function showChat(status, skills, formal) {
       ${model.enabled ? `<button class="turn-info" data-edit="${i}">重新编辑</button>` : ""}</div></div></article>`;
   function renderThread() {
     byId("thread-title").textContent = thread.title || thread.turns[0]?.question || "新对话";
-    log.innerHTML = thread.turns.length ? thread.turns.map(turnHtml).join("") : model.enabled ? welcome : "";
+    log.innerHTML = thread.turns.length ? thread.turns.map(turnHtml).join("") : model.enabled ? welcome : firstRun;
     log.scrollTop = log.scrollHeight;
     inspect(thread.turns.at(-1));
     if (formal && submit) busy(running(thread));
@@ -201,9 +207,9 @@ function showChat(status, skills, formal) {
     byId("inspect").setAttribute("aria-pressed", String(open));
   }
   const wide = matchMedia("(min-width: 1041px)");
-  toggleInspector(wide.matches);
+  toggleInspector(wide.matches && (!formal || thread.turns.length > 0));
   chatViewport = new AbortController();
-  wide.addEventListener("change", () => toggleInspector(wide.matches), { signal: chatViewport.signal });
+  wide.addEventListener("change", () => toggleInspector(wide.matches && (!formal || thread.turns.length > 0)), { signal: chatViewport.signal });
   byId("inspect").onclick = () => toggleInspector(!shell.classList.contains("inspecting"));
   log.onclick = async (event) => {
     const button = event.target.closest("button");

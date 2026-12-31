@@ -243,12 +243,13 @@ test("钉钉 SDK 使用 HTTPS，单聊和群聊卡片保留回调及投递配置
     assert.equal(data.openSpaceId, `dtv1.card//im_${type.toLowerCase()}.target`);
     assert.deepEqual(data[`im${type}OpenDeliverModel`], { robotCode: "app" });
     assert.deepEqual(data[`im${type}OpenSpaceModel`], { supportForward: false });
-    assert.match(JSON.stringify(data.a2uiMessages), /lmsel:card:0/);
+    assert.match(JSON.stringify(data.a2uiMessages), /dfsel:card:0/);
+    assert.match(JSON.stringify(data.a2uiMessages), /dofinch_selection/);
   }
   assert.equal(requests[3]?.method, "PUT");
   assert.equal(requests[3]?.url.pathname, "/v1.0/card/ai/instances/update");
   assert.equal(requests[3]?.data.flowStatus, "CONFIRMED");
-  assert.doesNotMatch(JSON.stringify(requests[3]?.data.a2uiMessages), /lmsel:/);
+  assert.doesNotMatch(JSON.stringify(requests[3]?.data.a2uiMessages), /(?:df|lm)sel:/);
   deliver = false;
   await assert.rejects(select("group"), /未投递成功/);
   assert.equal(transport.mock.callCount(), 5);

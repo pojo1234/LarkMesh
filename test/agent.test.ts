@@ -11,7 +11,7 @@ import type { AgentTurnRequest } from "../packages/core/src/agent/runtime.js";
 import { initDataPaths } from "../packages/core/src/storage.js";
 
 test("steers an active scope and returns one merged answer", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-agent-steer-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-agent-steer-"));
   let listener: ((event: AgentSessionEvent) => void) | undefined;
   let finishInitial!: () => void;
   let streaming = false;
@@ -129,7 +129,7 @@ test("临时 PDF 会话按协议追加文件，异常时也释放资源", async 
 });
 
 test("定时任务连续三轮重复 list 会中止，调用 ID 和同批重复不影响判断", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-agent-loop-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-agent-loop-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const agent = new PiAgent({
     enabled: true, provider: "test", modelId: "test", baseUrl: "http://localhost",

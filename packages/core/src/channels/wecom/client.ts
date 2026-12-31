@@ -8,7 +8,7 @@ import {
   TemplateCardType,
   type WsFrame,
 } from "@wecom/aibot-node-sdk";
-import type { SelectionCard } from "../../interaction/selection.js";
+import { selectionKey, selectionTokenFromKey, type SelectionCard } from "../../interaction/selection.js";
 import type { ScheduledDeliveryTarget } from "../../scheduled/types.js";
 import type { Config } from "../../config.js";
 import { normalizeWecomMessage } from "./events.js";
@@ -122,8 +122,8 @@ export class WecomGateway implements Channel, ToolChannel {
       const detail = event?.template_card_event ?? event;
       const token = detail?.event_key;
       if (!token) console.warn("企微单选事件缺少按钮标识", Object.keys(event ?? {}));
-      if (!token?.startsWith("lmsel:") || !body?.from.userid) return;
-      const selectionToken = token.slice("lmsel:".length);
+      const selectionToken = selectionTokenFromKey(token);
+      if (!selectionToken || !body.from?.userid) return;
       const taskId = selectionToken.split(":", 1)[0];
       if (detail.task_id && detail.task_id !== taskId) return;
       const status = handlers.onSelection(body.from.userid, selectionToken);
@@ -197,7 +197,7 @@ export class WecomGateway implements Channel, ToolChannel {
         task_id: selection.id,
         main_title: { title: "请选择一项" },
         sub_title_text: selection.question,
-        button_list: selection.options.map(({ label, token }) => ({ text: label, key: `lmsel:${token}` })),
+        button_list: selection.options.map(({ label, token }) => ({ text: label, key: selectionKey(token) })),
       },
     });
   }

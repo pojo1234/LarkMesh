@@ -191,7 +191,7 @@ test("机器人不匹配时保留任务，恢复后提前执行一次，停机�
 });
 
 test("persists a scheduled result in the target Pi conversation without a model turn", async () => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-scheduled-context-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-scheduled-context-"));
   try {
     const paths = await initDataPaths(root);
     const conversations = conversationStore();

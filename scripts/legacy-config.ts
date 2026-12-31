@@ -1,6 +1,9 @@
 /** 仅供 005 一次性导入使用，运行时不再解析旧业务环境变量。 */
 import { resolve } from "node:path";
-import { loadPostgresConfig, modelApis, thinkingLevels, selected, validateModel, type Config } from "../packages/core/src/config.js";
+import {
+  defaultAssistantName, dofinchEnv, loadPostgresConfig, modelApis, normalizeAssistantName,
+  thinkingLevels, selected, validateModel, type Config,
+} from "../packages/core/src/config.js";
 
 /** 仅将不区分大小写的 true 解释为启用。 */
 const bool = (value: string | undefined) => value?.toLowerCase() === "true";
@@ -28,7 +31,7 @@ export function loadLegacyConfig(
     validateWorkspace?: boolean;
   } = {},
 ): Config {
-  const agentName = (env.AGENT_NAME ?? "LarkMesh").trim();
+  const agentName = normalizeAssistantName((env.AGENT_NAME ?? defaultAssistantName).trim());
   if (!agentName || agentName.length > 80) throw new Error("AGENT_NAME 必须是 1 到 80 个字符");
 
   const port = Number(env.PORT ?? 8080);
@@ -39,10 +42,10 @@ export function loadLegacyConfig(
     throw new Error("FEISHU_MAX_IMAGE_BYTES 必须是 1 到 20000000 之间的整数");
   }
 
-  const workspaceDir = env.LARKMESH_WORKSPACE_DIR?.trim();
-  const workspaceSkillsDir = env.LARKMESH_WORKSPACE_SKILLS_DIR?.trim();
+  const workspaceDir = dofinchEnv(env, "WORKSPACE_DIR")?.trim();
+  const workspaceSkillsDir = dofinchEnv(env, "WORKSPACE_SKILLS_DIR")?.trim();
   if (validateWorkspace && workspaceSkillsDir && !workspaceDir) {
-    throw new Error("设置 LARKMESH_WORKSPACE_SKILLS_DIR 时必须配置 LARKMESH_WORKSPACE_DIR");
+    throw new Error("设置 DOFINCH_WORKSPACE_SKILLS_DIR 时必须配置 DOFINCH_WORKSPACE_DIR");
   }
 
   const config: Config = {
@@ -50,8 +53,8 @@ export function loadLegacyConfig(
     host: env.HOST ?? "0.0.0.0",
     port,
     ...loadPostgresConfig(env),
-    dataDir: resolve(env.LARKMESH_DATA_DIR ?? ".data"),
-    skillsDir: resolve(env.LARKMESH_SKILLS_DIR ?? "skills"),
+    dataDir: resolve(dofinchEnv(env, "DATA_DIR")?.trim() || ".data"),
+    skillsDir: resolve(dofinchEnv(env, "SKILLS_DIR") ?? "skills"),
     workspace: workspaceDir
       ? { rootDir: resolve(workspaceDir), skillsDir: workspaceSkillsDir ? resolve(workspaceSkillsDir) : undefined }
       : undefined,
@@ -75,9 +78,9 @@ export function loadLegacyConfig(
       cardsEnabled: bool(env.DINGTALK_CARDS_ENABLED),
     },
     transcription: {
-      url: env.LARKMESH_TRANSCRIPTION_URL?.trim() || undefined,
-      model: env.LARKMESH_TRANSCRIPTION_MODEL?.trim() || "whisper-1",
-      apiKey: env.LARKMESH_TRANSCRIPTION_API_KEY?.trim() || undefined,
+      url: dofinchEnv(env, "TRANSCRIPTION_URL")?.trim() || undefined,
+      model: dofinchEnv(env, "TRANSCRIPTION_MODEL")?.trim() || "whisper-1",
+      apiKey: dofinchEnv(env, "TRANSCRIPTION_API_KEY")?.trim() || undefined,
     },
     pi: savedModel ?? environmentModel(env),
   };

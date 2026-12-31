@@ -57,7 +57,9 @@ interface StoredMemory {
   end?: number;
 }
 
-const ENTRY_PATTERN = /<!-- larkmesh-memory\n([\s\S]*?)\n-->\n## [^\n]*\n\n([\s\S]*?)\n<!-- \/larkmesh-memory -->/g;
+// 同一个文件可以混排两种版本的块。只有被明确修改的块才换成新标记。
+const ENTRY_PATTERN = /<!-- (dofinch|larkmesh)-memory\n([\s\S]*?)\n-->\n## [^\n]*\n\n([\s\S]*?)\n<!-- \/\1-memory -->/g;
+const RESERVED_MARKER = /<!-- \/?(?:dofinch|larkmesh)-memory/;
 
 /** 将英文标识与中文双字片段切分为检索词集合。 */
 const grams = (text: string): Set<string> => {
@@ -86,13 +88,13 @@ const dayInShanghai = (value?: string): string => {
 const block = (document: MemoryDocument): string => {
   const { body: _body, ...metadata } = document;
   return [
-    "<!-- larkmesh-memory",
+    "<!-- dofinch-memory",
     JSON.stringify(metadata, null, 2),
     "-->",
     `## ${document.title}`,
     "",
     document.body,
-    "<!-- /larkmesh-memory -->",
+    "<!-- /dofinch-memory -->",
   ].join("\n");
 };
 
@@ -121,7 +123,7 @@ export class MemoryStore {
     const body = input.body.trim();
     if (!body) throw new Error("记忆内容不能为空");
     if (body.length > 8_000) throw new Error("单条记忆不能超过 8000 字符");
-    if (body.includes("<!-- larkmesh-memory") || body.includes("<!-- /larkmesh-memory -->")) {
+    if (RESERVED_MARKER.test(body) || RESERVED_MARKER.test(input.title ?? "")) {
       throw new Error("记忆内容包含保留标记");
     }
     if (SENSITIVE_VALUE.test(body)) throw new Error("记忆内容疑似包含凭据或验证码");
@@ -177,7 +179,7 @@ export class MemoryStore {
       const doc = entry.document;
       if (action === "pin") doc.pinned = !doc.pinned;
       else {
-        if (!body.trim() || body.length > 8000 || /<!-- \/?larkmesh-memory/.test(body) || SENSITIVE_VALUE.test(body)) throw new Error("记忆内容无效");
+        if (!body.trim() || body.length > 8000 || RESERVED_MARKER.test(body) || SENSITIVE_VALUE.test(body)) throw new Error("记忆内容无效");
         doc.body = body.trim();
         doc.title = doc.body.split("\n")[0]!.slice(0,80);
       }
@@ -250,9 +252,9 @@ export class MemoryStore {
     for (const match of text.matchAll(ENTRY_PATTERN)) {
       try {
         const start = match.index ?? 0;
-        const metadata = JSON.parse(match[1]!) as Omit<MemoryDocument, "body">;
+        const metadata = JSON.parse(match[2]!) as Omit<MemoryDocument, "body">;
         entries.push({
-          document: { ...metadata, body: match[2]!.trim() },
+          document: { ...metadata, body: match[3]!.trim() },
           path,
           start,
           end: start + match[0].length,

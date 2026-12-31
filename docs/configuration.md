@@ -1,6 +1,6 @@
-# 配置
+# 松雀配置
 
-服务启动读取以下部署变量。业务配置从当前数据库加载，旧环境变量和 JSON 文件只供升级脚本使用。
+松雀启动时读取以下部署变量。模型、机器人等业务配置从当前数据库加载。升级至 005 之前使用的模型凭据和机器人 JSON 文件仅供升级脚本导入。
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
@@ -9,26 +9,37 @@
 | `DATABASE_DRIVER` | 自动选择 | 可显式指定 `pglite` 或 `postgres`。Docker 镜像预设 `postgres` |
 | `DATABASE_URL` | PostgreSQL 必填 | 未指定驱动时，设置此项会选择 PostgreSQL，留空字符串会报错 |
 | `DATABASE_SSL_MODE` | `require` | 校验证书的 TLS；`disable` 仅用于可信本地数据库，.env.example 为本地示例 |
-| `LARKMESH_DATA_DIR` | 见下表 | 运行数据根目录，包含 Pi 会话、目录授权记录和嵌入式数据库 |
-| `LARKMESH_DEFAULT_WORKSPACE` | `~/.larkmesh/workspace` | 未指定自定义工作区时使用，Docker 镜像默认使用 `/data/larkmesh/workspace` |
+| `DOFINCH_DATA_DIR` | 见下表 | 运行数据根目录，包含 Pi 会话、目录授权记录和嵌入式数据库 |
+| `DOFINCH_DEFAULT_WORKSPACE` | `~/.dofinch/workspace` | 未指定自定义工作区时使用，Docker 镜像默认使用 `/data/larkmesh/workspace` |
+
+## 从 LarkMesh 升级
+
+先停止旧实例，备份数据库、应用数据目录和工作区。保留现有 `.env` 和启动目录。只升级品牌时，无需导出配置、改名或重建数据库。
+
+- 旧变量 `LARKMESH_DATA_DIR` 和 `LARKMESH_DEFAULT_WORKSPACE` 仍然有效。同一项同时设置新旧变量时，`DOFINCH_*` 优先。要换成新变量名，可保持原路径值不变。
+- 未显式指定路径时，松雀会检查旧应用目录（macOS、Windows 为 `LarkMesh`，Linux 为 `larkmesh`）和旧工作区 `~/.larkmesh/workspace`。只有旧目录存在时继续使用原位置。若两套应用目录并存，优先定位含 `database/` 的目录，其次检查 `sessions/`，相同条件下优先新版。新旧工作区并存时默认选新版。不会自动合并数据。
+- 旧版默认助手名 `LarkMesh` 会显示为「松雀」。自定义名称保持原样。数据库继续使用原有的 `larkmesh` schema，旧版 PostgreSQL 缺少配置表时请按[迁移说明](../packages/database/migrations/README.md)升级。
+- 记忆文件支持混用新旧标记。新增和编辑的记忆块采用 DoFinch 标记，旧版程序可能无法识别。需要回滚时，请一并恢复备份的工作区。
+- 启动后先检查「服务配置」中的数据库类型与工作区，再核对会话、记忆和定时任务。若数据看似缺失，请先对照原来的路径、数据库驱动和连接地址。
 
 ## 数据目录
 
 | 运行模式 | 默认应用数据目录 |
 |---|---|
-| PGlite · macOS | `~/Library/Application Support/LarkMesh` |
-| PGlite · Windows | `%APPDATA%\LarkMesh` |
-| PGlite · Linux | `$XDG_DATA_HOME/larkmesh`，未设置时使用 `~/.local/share/larkmesh` |
+| PGlite · macOS | `~/Library/Application Support/DoFinch` |
+| PGlite · Windows | `%APPDATA%\DoFinch` |
+| PGlite · Linux | `$XDG_DATA_HOME/dofinch`，未设置时使用 `~/.local/share/dofinch` |
 | PostgreSQL | 启动目录下的 `.data`，数据库由 PostgreSQL 管理 |
 | Docker 镜像 | `/data/larkmesh`，需要挂载持久卷 |
 
-`LARKMESH_DATA_DIR` 优先于以上路径。新安装时目录分为两部分。
+`DOFINCH_DATA_DIR` 优先于以上路径。新安装时目录分为两部分。
 
 ```text
 应用数据目录/
 ├── database/                 PGlite 数据文件，仅嵌入版
 ├── sessions/                 Pi 原生会话 JSONL
 ├── pi-agent/                 Pi 运行配置
+├── studio/                   网页会话、用量、托管技能和 MCP 设置
 ├── workspace-grants-*.json   按工作区保存的长期授权
 └── .workspace-memory-v1      旧记忆迁移标记
 
@@ -46,8 +57,8 @@
 
 ```bash
 DATABASE_DRIVER=pglite HOST=127.0.0.1 PORT=8081 \
-  LARKMESH_DATA_DIR="$HOME/.larkmesh/preview/data" \
-  LARKMESH_DEFAULT_WORKSPACE="$HOME/.larkmesh/preview/workspace" \
+  DOFINCH_DATA_DIR="$HOME/.dofinch/preview/data" \
+  DOFINCH_DEFAULT_WORKSPACE="$HOME/.dofinch/preview/workspace" \
   corepack yarn start
 ```
 
@@ -59,8 +70,8 @@ DATABASE_DRIVER=pglite HOST=127.0.0.1 PORT=8081 \
 
 | 页面 | 主要设置 | 生效时间 |
 |---|---|---|
-| 助手设定 | 名称（默认 LarkMesh）、提示词 | 名称重启后，提示词下一轮 |
-| 模型 | 开关、提供方、模型 ID、服务地址、API 协议、密钥、思考级别、视觉能力 | 重启后 |
+| 助手设定 | 名称（默认松雀）、提示词 | 下一轮 |
+| 模型 | 开关、提供方、模型 ID、服务地址、API 协议、密钥、思考级别、视觉能力 | 下一轮 |
 | 语音转写 | 完整 URL、模型、密钥，留空 URL 关闭 | 重启后 |
 | Skill 和 Workspace | 默认 Skill 目录为 skills，可设置工作目录、文件权限和附加技能目录 | 重启后 |
 | 渠道状态 | 飞书、企微、钉钉凭据及开关，飞书图片上限默认 8000000 字节，钉钉卡片默认关闭 | 保存后按需重连 |
@@ -78,37 +89,19 @@ DATABASE_DRIVER=pglite HOST=127.0.0.1 PORT=8081 \
 
 ## 连接测试
 
-机器人配置、模型和语音转写均可用未保存的表单测试。飞书校验应用和机器人身份，钉钉校验令牌，企微验证长连接或复用在线认证状态。接收消息、事件订阅和业务权限仍需在实际渠道验证。模型发送短请求，转写上传一秒静音 WAV，可能产生费用。各渠道教程链接可填入 `apps/web/src/console.js` 的 `setupGuides`，留空时隐藏。
+机器人配置、模型和语音转写均可用未保存的表单测试。飞书校验应用和机器人身份，钉钉校验令牌，企微验证长连接或复用在线认证状态。接收消息、事件订阅和业务权限仍需在实际渠道验证。模型发送短请求，转写上传一秒静音 WAV，可能产生费用。
 
 ## 飞书
 
 启用飞书需要应用 ID 和 Secret。未填写机器人 Open ID 时，启动长连接时自动获取。
 
-飞书应用需订阅：
-
-- `im.message.receive_v1`
-- `im.chat.member.bot.added_v1`
-
-并按实际能力开通消息、群信息、历史消息、表情、通讯录、文档、云盘、Base 和 Sheets 权限。
-
-## 数据目录
-
-```text
-.data/
-├── MEMORY.md
-├── memory/
-├── pi-agent/
-├── sessions/
-└── workspaces/
-```
-
-数据库保存后台配置、会话绑定、群模式、事件幂等、定时任务和运行记录；本地数据目录保存共享记忆、Pi Session、Pi 生成的模型注册表和工作区文件。
+在松雀开启渠道后，到飞书配置长连接并订阅 `im.message.receive_v1`。只有使用进群欢迎时才需要订阅 `im.chat.member.bot.added_v1`。从「渠道状态 → 接入教程」可打开飞书使用手册中对应渠道的权限清单。
 
 ## 数据库与启动
 
 `yarn start` 和 `yarn dev` 读取项目根目录的 `.env`。
-`yarn db:init` 读取 `.env`；手动执行 Node.js 或 psql 不会自动加载它。初次使用 `yarn db:init` 初始化空 schema，升级见 [迁移说明](../packages/database/migrations/README.md)。
+PGlite 首次启动时自动初始化。PostgreSQL 空库可通过 `yarn db:init` 读取 `.env` 并初始化，升级见[迁移说明](../packages/database/migrations/README.md)。
 
 数据库默认启用 TLS 并校验证书。不要在 URL 中混用 `sslmode`、`sslcert`、`sslkey`、`sslrootcert` 等参数，它们可能覆盖连接池的 TLS 设置；本项目统一使用 `DATABASE_SSL_MODE` 配置。私有 CA 可通过 `NODE_EXTRA_CA_CERTS` 添加信任。
 
-当前没有独立的定时调度开关，开启模型和任一有效渠道后会启动调度，启动前核对已有任务和白名单。
+当前没有独立的定时调度开关，开启模型后会启动调度。请在启动前核对已有任务和白名单。

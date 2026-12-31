@@ -1,10 +1,10 @@
 {
-  "name": "@larkmesh/server",
+  "name": "@dofinch/server",
   "version": "0.3.0-beta.1",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@larkmesh/core": "0.3.0-beta.1",
-    "@larkmesh/web": "0.3.0-beta.1"
+    "@dofinch/core": "0.3.0-beta.1",
+    "@dofinch/web": "0.3.0-beta.1"
   }
 }

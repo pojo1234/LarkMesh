@@ -253,13 +253,15 @@ it("企微仅在有效选择后更新为带有效跳转的无按钮通知", asyn
     onSelection: (user, token) => user === "owner" && token === "test:1" ? "selected" : "forbidden",
     onMessage: async () => {}, onWelcome: async () => {},
   });
-  const trigger = (userid: string, task_id: string) => click({ headers: {}, body: {
-    from: { userid }, event: { template_card_event: { event_key: "lmsel:test:1", task_id } },
+  const trigger = (userid: string, task_id: string, event_key = "dfsel:test:1") => click({ headers: {}, body: {
+    from: { userid }, event: { template_card_event: { event_key, task_id } },
   } });
   trigger("other", "test");
   trigger("owner", "wrong");
   trigger("owner", "test");
   assert.deepEqual(updates, [{ card_type: "text_notice", task_id: "test",
     main_title: { title: "已收到选择" }, card_action: { type: 1, url: "https://work.weixin.qq.com/" } }]);
+  trigger("owner", "test", "lmsel:test:1");
+  assert.equal(updates.length, 2);
   gateway.stop();
 });

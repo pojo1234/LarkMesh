@@ -1,5 +1,5 @@
 /** 处理渠道事件、命令和问答，协调同一会话的执行顺序。 */
-import type { Config } from "../config.js";
+import { defaultAssistantName, type Config } from "../config.js";
 import { toolActivity, type Activity } from "../activity.js";
 import type { AgentRuntime, AgentTurnRequest } from "../agent/runtime.js";
 import {
@@ -38,7 +38,7 @@ export class MessageService {
     private readonly agent: AgentRuntime,
     private readonly channel: Channel,
     private readonly stores: MessageServices,
-    private readonly agentName = "LarkMesh",
+    private readonly agentName: string = defaultAssistantName,
     private readonly selections?: SelectionRequests,
   ) {
     this.context = new MessageContext(channel, stores.memory, stores.scheduled, stores.transcription);

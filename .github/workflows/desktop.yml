@@ -1,4 +1,4 @@
-name: Desktop test packages
+name: DoFinch desktop test packages
 
 on:
   workflow_dispatch:
@@ -38,19 +38,19 @@ jobs:
       - name: Verify Mac app and restart its runtime
         if: runner.os == 'macOS'
         run: |
-          app=$(find release -maxdepth 2 -name LarkMesh.app -print -quit)
+          app=$(find release -maxdepth 2 -name DoFinch.app -print -quit)
           codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/LarkMesh" --smoke-test
+          "$app/Contents/MacOS/DoFinch" --smoke-test
           hdiutil verify release/*.dmg
       - name: Verify Windows app and restart its runtime
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $process = Start-Process -FilePath (Resolve-Path 'release/win-unpacked/LarkMesh.exe') -ArgumentList '--smoke-test' -Wait -PassThru
+          $process = Start-Process -FilePath (Resolve-Path 'release/win-unpacked/DoFinch.exe') -ArgumentList '--smoke-test' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Smoke test failed ($($process.ExitCode))" }
       - uses: actions/upload-artifact@v4
         with:
-          name: LarkMesh-${{ matrix.name }}-${{ runner.arch }}
+          name: DoFinch-${{ matrix.name }}-${{ runner.arch }}
           path: |
             release/*.dmg
             release/*.exe

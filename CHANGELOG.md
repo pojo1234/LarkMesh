@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 项目更名为 DoFinch · 松雀，更新桌面与 Web 界面和应用图标。
+- 新增 `DOFINCH_DATA_DIR` 与 `DOFINCH_DEFAULT_WORKSPACE`，兼容旧变量和已有数据目录。详见[升级说明](docs/configuration.md#从-larkmesh-升级)。
 - 完善开源项目文档与首次贡献流程。
 - 补充数据库迁移说明和安全策略。
 - 增加架构与部署说明。

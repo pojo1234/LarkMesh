@@ -2,6 +2,12 @@
 import type { MessageSource, ChannelPlatform } from "../channels/channel.js";
 import { randomUUID } from "node:crypto";
 
+/** 企微和钉钉使用相同的按钮标识，兼容旧版发出的卡片。 */
+export const selectionKey = (token: string) => `dfsel:${token}`;
+export function selectionTokenFromKey(key: unknown): string | undefined {
+  return typeof key === "string" ? /^(?:df|lm)sel:(.*)$/s.exec(key)?.[1] : undefined;
+}
+
 export interface SelectionCard {
   id: string;
   question: string;

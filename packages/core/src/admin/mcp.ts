@@ -28,7 +28,7 @@ export interface ServerConfig {
 }
 
 async function connect<T>(config: Spec, action: (client: Client) => Promise<T>, signal?: AbortSignal) {
-  const client = new Client({ name: "larkmesh", version: "1" });
+  const client = new Client({ name: "dofinch", version: "1" });
   const transport = config.url
     ? new StreamableHTTPClientTransport(new URL(config.url), {
         requestInit: { headers: config.headers, redirect: "error" },

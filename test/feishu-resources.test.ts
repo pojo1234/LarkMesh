@@ -45,7 +45,7 @@ test("queries Base remotely and preserves pagination without ignoring a view fil
 });
 
 test("file transfer rejects traversal, symbolic-link escapes and existing download targets", async () => {
-  const temp = await mkdtemp(join(tmpdir(), "larkmesh-files-"));
+  const temp = await mkdtemp(join(tmpdir(), "dofinch-files-"));
   try {
     const root = join(temp, "workspace");
     await mkdir(root);

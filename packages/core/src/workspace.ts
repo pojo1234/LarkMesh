@@ -1,15 +1,22 @@
 /** 工作文件与运行时状态分离。目录授权只由本机后台决定，模型不可自行授予。 */
 import { randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, readdir, realpath, stat, writeFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { ConfigError } from "./config.js";
+import { ConfigError, dofinchEnv } from "./config.js";
 import { databaseDirectory, atomicWrite, readText, stableId, WriteQueue, type DataPaths } from "./storage.js";
 
 export const workspaceModes = { readonly: "只读", workspace: "工作区读写", full: "完全访问" };
 export type WorkspaceMode = keyof typeof workspaceModes;
-export const defaultWorkspace = () => resolve(process.env.LARKMESH_DEFAULT_WORKSPACE || join(homedir(), ".larkmesh", "workspace"));
+/** 原地沿用已有工作区，保留绑定真实路径的目录授权与记忆文件。 */
+export function defaultWorkspace(env: NodeJS.ProcessEnv = process.env, home = homedir()) {
+  const override = dofinchEnv(env, "DEFAULT_WORKSPACE")?.trim();
+  if (override) return resolve(override);
+  const current = resolve(home, ".dofinch", "workspace");
+  const legacy = resolve(home, ".larkmesh", "workspace");
+  return !existsSync(current) && existsSync(legacy) ? legacy : current;
+}
 
 export function inside(base: string, path: string) {
   const rel = relative(base, path);

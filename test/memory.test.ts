@@ -5,8 +5,32 @@ import { join } from "node:path";
 import test from "node:test";
 import { MemoryStore } from "../packages/core/src/memory/store.js";
 
+test("松雀识别混排的新旧记忆，保留正文、来源和旧 ID 并拒绝标记注入", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "dofinch-upgrade-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "MEMORY.md");
+  const store = new MemoryStore(dir, path);
+  const source = { platform: "feishu" as const, chatId: "chat", chatType: "group", scope: "group:chat", messageId: "one" };
+  const first = await store.remember({ kind: "durable", body: "旧版记忆", source });
+  const original = await readFile(path, "utf8");
+  assert.match(original, /<!-- dofinch-memory/);
+  await writeFile(path, original.replaceAll("dofinch-memory", "larkmesh-memory"));
+  await store.remember({ kind: "durable", body: "新版记忆", source });
+  const old = (await store.search("旧版"))[0]!;
+  assert.equal(old.id, first.document.id);
+  assert.deepEqual(old.sources, [source]);
+  assert.match(await readFile(path, "utf8"), /<!-- larkmesh-memory/);
+  for (const marker of ["<!-- larkmesh-memory", "<!-- /dofinch-memory -->"]) {
+    await assert.rejects(store.remember({ kind: "durable", body: marker, source }), /保留标记/);
+    await assert.rejects(store.change(old.id, "edit", marker), /无效/);
+  }
+  await store.change(old.id, "edit", "升级后的记忆");
+  assert.deepEqual((await store.list()).map(m => m.body), ["升级后的记忆", "新版记忆"]);
+  assert.doesNotMatch(await readFile(path, "utf8"), /<!-- larkmesh-memory/);
+});
+
 test("persists and searches shared Markdown memory", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-"));
+  const dir = await mkdtemp(join(tmpdir(), "dofinch-memory-"));
   try {
     await mkdir(join(dir, "memory"));
     const store = new MemoryStore(join(dir, "memory"), join(dir, "MEMORY.md"));
@@ -66,7 +90,7 @@ test("persists and searches shared Markdown memory", async () => {
 });
 
 test("并发写入同一条共享记忆合并来源，失败的输入不会阻塞后续写入", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-queue-"));
+  const dir = await mkdtemp(join(tmpdir(), "dofinch-memory-queue-"));
   try {
     const store = new MemoryStore(dir, join(dir, "MEMORY.md"));
     const source = {
@@ -85,7 +109,7 @@ test("并发写入同一条共享记忆合并来源，失败的输入不会阻�
 });
 
 test("共享记忆按不同检索词命中数排序，更新和晋升保留手写内容", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "larkmesh-memory-block-"));
+  const dir = await mkdtemp(join(tmpdir(), "dofinch-memory-block-"));
   try {
     const store = new MemoryStore(dir, join(dir, "MEMORY.md"));
     const source = { platform: "feishu" as const, chatId: "c", chatType: "group", scope: "group:c",

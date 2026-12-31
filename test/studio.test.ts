@@ -14,7 +14,7 @@ import { webSource } from "../packages/core/src/admin/web-chat.js";
 import { testServer, McpBridge } from "../packages/core/src/admin/mcp.js";
 
 test("工作文件拒绝越界、链接、覆盖和只读上传", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "lm-files-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-files-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const dir = join(root, "work");
   await mkdir(dir);
@@ -30,7 +30,7 @@ test("工作文件拒绝越界、链接、覆盖和只读上传", async (t) => {
 });
 
 test("受限记忆按来源查重、编辑、检索和删除，不进入共享文件", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "lm-mem-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-mem-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const shared = join(root, "shared.md");
   const memory = new MemoryStore(
@@ -80,9 +80,9 @@ test("MCP Stdio 默认关闭，逐次审批后调用并可取消", async () => {
 });
 
 test("正式对话恢复 Pi 上下文、技能开关、用量和模型配置，调试模式保持独立", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "lm-web-"));
-  const old = process.env.LARKMESH_DEFAULT_WORKSPACE;
-  process.env.LARKMESH_DEFAULT_WORKSPACE = join(root, "work");
+  const root = await mkdtemp(join(tmpdir(), "dofinch-web-"));
+  const old = process.env.DOFINCH_DEFAULT_WORKSPACE;
+  process.env.DOFINCH_DEFAULT_WORKSPACE = join(root, "work");
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     let text = "";
@@ -147,11 +147,11 @@ test("正式对话恢复 Pi 上下文、技能开关、用量和模型配置，�
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const config = { ...loadEnvConfig({ DATABASE_DRIVER: "pglite", LARKMESH_DATA_DIR: join(root, "data") }), port: 0 };
+  const config = { ...loadEnvConfig({ DATABASE_DRIVER: "pglite", DOFINCH_DATA_DIR: join(root, "data") }), port: 0 };
   let runtime = await startRuntime(config);
   t.after(async () => {
-    if (old === undefined) delete process.env.LARKMESH_DEFAULT_WORKSPACE;
-    else process.env.LARKMESH_DEFAULT_WORKSPACE = old;
+    if (old === undefined) delete process.env.DOFINCH_DEFAULT_WORKSPACE;
+    else process.env.DOFINCH_DEFAULT_WORKSPACE = old;
     server.closeAllConnections();
     server.close();
     await runtime.stop();

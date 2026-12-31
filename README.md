@@ -1,10 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="LarkMesh — Conversations into action" width="100%">
-</p>
-
-<p align="center">
-  <strong>让飞书对话成为行动入口。</strong><br>
-  自托管 Agent Runtime · 共享记忆 · 对话安排任务 · 可配置 Skill
+  <img src="docs/assets/brand.svg" alt="DoFinch · 松雀 — 让工作更轻松。Your open-source AI assistant that gets things done." width="100%">
 </p>
 
 <p align="center">
@@ -14,16 +9,18 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a> · <a href="docs/configuration.md">配置</a> ·
+  <a href="#快速开始">快速开始</a> · <a href="docs/desktop.md">桌面版</a> · <a href="docs/configuration.md">配置</a> ·
   <a href="docs/deployment.md">部署</a> · <a href="docs/architecture.md">架构</a> ·
   <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
-LarkMesh 把飞书消息、Pi Agent、业务工具和定时执行放在一个常驻进程中。在私聊、群聊或话题里提问、分析截图、查询文档，也可以直接安排后续任务。
+**DoFinch · 松雀** 是可自托管的开源个人 AI 工作助手。你可以在 macOS 或 Windows 桌面端、浏览器里直接和松雀对话，也可以把它接入飞书、企业微信或钉钉。
 
-> 每个工作日北京时间 18 点，读取这张需求表，汇总负责人为张三的未完成事项，按优先级整理后发到当前群。
+在 Web Chat 中上传文件，让松雀分析内容，把结果保存到工作区。接入机器人后，还可以把例行工作交给松雀，在原群聊里收取结果。
 
-**已有工具和权限能完成的任务，直接通过对话安排，无需逐项编写业务代码。** Agent 创建持久化任务，到期独立执行并推送结果；缺少来源、时间或收件人时先追问。以实际创建成功并返回任务 ID 为准。
+> @松雀 每个工作日北京时间 18 点，读取这张需求表，汇总负责人为张三的未完成事项，按优先级整理后发到当前群。
+
+松雀会使用你已配置并授权的工具。缺少数据来源、执行时间或接收人时，它会先向你确认。收到任务 ID 后，计划就已保存。请在任务执行时保持桌面后台或自托管服务运行。
 
 ## 可以做什么
 
@@ -43,13 +40,13 @@ LarkMesh 把飞书消息、Pi Agent、业务工具和定时执行放在一个常
 
 ## 桌面版与服务端
 
-同一仓库提供 Electron 桌面版和独立 Node.js 服务，两者共用管理后台、Pi、机器人和定时任务。桌面版默认使用本机 PGlite，关掉窗口后后台仍会运行。通过托盘的「退出 LarkMesh」可完全关闭。
+同一仓库提供 Electron 桌面版和独立 Node.js 服务，两者共用管理后台、Pi、机器人和定时任务。桌面版默认使用本机 PGlite，关掉窗口后后台仍会运行。通过托盘的「退出松雀」可完全关闭。
 
 | 命令 | 用途 |
 |---|---|
 | `yarn start` | 启动服务端，读取项目 .env |
 | `yarn dev:web` | 在 8081 端口预览管理后台，使用独立的 .data/preview 目录 |
-| `yarn dev:desktop` | 编译并打开开发版，使用独立的 LarkMesh-dev 目录 |
+| `yarn dev:desktop` | 编译并打开开发版，新安装使用独立的 DoFinch-dev 目录 |
 | `yarn build:server` | 编译服务端，运行 `node dist/apps/server/src/main.js` |
 | `yarn build:desktop` | 为当前系统构建安装包，输出至 release/ |
 
@@ -60,13 +57,15 @@ LarkMesh 把飞书消息、Pi Agent、业务工具和定时执行放在一个常
 需要 **Node.js 22.12+ 和 Yarn 1.x**。个人使用可直接启动，PGlite 首次运行会自动建库。
 
 ```bash
-git clone https://github.com/pojo1234/LarkMesh.git
-cd LarkMesh
+git clone https://github.com/pojo1234/LarkMesh.git dofinch
+cd dofinch
 corepack yarn install --frozen-lockfile
 corepack yarn start
 ```
 
 没有配置数据库时，服务只监听本机，数据写入[系统用户数据目录](docs/configuration.md#数据目录)。打开 [管理后台](http://127.0.0.1:8080/admin)，在服务配置中可以看到当前数据库。已有 `DATABASE_URL` 的部署继续使用 PostgreSQL，连接失败时直接报错。切换驱动不会自动迁移数据库。
+
+**从 LarkMesh 升级**时请保留原来的 `.env`、数据库、运行数据目录和工作区。松雀兼容旧环境变量和已有目录，单纯更名无需重新初始化数据库。具体见[升级与目录兼容](docs/configuration.md#从-larkmesh-升级)。
 
 ### 使用 PostgreSQL
 
@@ -79,11 +78,11 @@ corepack yarn db:init
 corepack yarn start
 ```
 
-默认示例关闭飞书、模型和调度。访问 `http://localhost:8080/health` 应返回 `{"status":"ok"}`。`db:init` 自动读取项目 .env，仅用于空 schema 的首次初始化，拒绝重复执行。
+首次安装默认关闭模型和全部机器人渠道。访问 `http://localhost:8080/health` 应返回 `{"status":"ok"}`。`db:init` 自动读取项目 .env，仅用于空 schema 的首次初始化，拒绝重复执行。
 
-### 接上模型和飞书
+### 接入模型与机器人
 
-新库请打开 [本机管理后台](http://127.0.0.1:8080/admin)，按工作台引导测试模型并保存为默认连接。可以先用 Web Chat 对话，再按需接入机器人。在「渠道状态」中配置飞书 App ID 和 App Secret，核对访问权限后开启渠道。已有部署请先按[迁移说明](packages/database/migrations/README.md)导入旧配置。
+新库请打开[本机管理后台](http://127.0.0.1:8080/admin)，按工作台引导测试模型并保存为默认连接。可以先用 Web Chat 对话，再按需接入机器人。在「渠道状态」中选择飞书、企业微信或钉钉，填写凭据、测试连接并核对访问权限后开启渠道。尚未升级至 005 的 PostgreSQL 部署请先按[迁移说明](packages/database/migrations/README.md)导入旧配置。
 
 飞书使用长连接，无需公网事件回调。事件订阅和应用权限见下方[渠道权限清单](#渠道权限清单)。群内须 @机器人，图片分析还需视觉模型并开启「视觉能力」。
 
@@ -99,7 +98,8 @@ corepack yarn start
 
 | 当前功能 | 开通项目 |
 | --- | --- |
-| 基础对话、主动消息和定时结果 | 订阅「接收消息」`im.message.receive_v1` 和「机器人进群」`im.chat.member.bot.added_v1`。开启以应用身份发消息 `im:message:send_as_bot`。按使用场景开启读取发给机器人的单聊消息 `im:message.p2p_msg:readonly`、读取群聊中 @机器人的消息 `im:message.group_at_msg:readonly` |
+| 基础对话、主动消息和定时结果 | 开启以应用身份发消息 `im:message:send_as_bot`，订阅「接收消息」`im.message.receive_v1`。单聊需 `im:message.p2p_msg:readonly`，群聊需 `im:message.group_at_msg:readonly` 和识别群类型的 `im:chat:read` |
+| 进群欢迎 | 开通 `im:chat.members:bot_access` 并订阅「机器人进群」`im.chat.member.bot.added_v1` |
 | 读取引用原文、群聊历史和话题上下文 | 消息读取 `im:message:readonly`。需要读取未 @ 机器人的群消息时，开通群消息权限 `im:message.group_msg`，并确保机器人已在该群 |
 | 查询群信息、按名称搜群 | 获取群组信息 `im:chat:read`，并确认目标群对机器人可见 |
 | 图片、文件和语音附件 | 获取与上传图片或文件资源 `im:resource` |
@@ -115,7 +115,7 @@ corepack yarn start
 
 ### 企业微信
 
-在企业微信管理端创建**智能机器人**，启用 API 模式并选择长连接。将 Bot ID 和 Secret 填入 LarkMesh 后台并开启企微渠道。
+在企业微信管理端创建**智能机器人**，启用 API 模式并选择长连接。将 Bot ID 和 Secret 填入松雀后台并开启企微渠道。
 
 | 当前功能 | 开通项目 |
 | --- | --- |
@@ -127,7 +127,7 @@ corepack yarn start
 
 ### 钉钉
 
-创建**企业内部应用**，添加机器人并启用 Stream 模式，发布版本和设置使用范围。将应用的 Client ID 和 Client Secret 填入 LarkMesh 后台。群聊还需将机器人加入群并 @；私聊需启用机器人单聊能力。 [企业内部应用机器人的配置](https://dingtalk.apifox.cn/doc-3549997)
+创建**企业内部应用**，添加机器人并启用 Stream 模式，发布版本和设置使用范围。将应用的 Client ID 和 Client Secret 填入松雀后台。群聊还需将机器人加入群并 @。私聊需启用机器人单聊能力。 [企业内部应用机器人的配置](https://dingtalk.apifox.cn/doc-3549997)
 
 | 当前功能 | 开通项目 |
 | --- | --- |
@@ -195,7 +195,7 @@ Agent 可使用 `send_attachment` 将工作区生成的文件或图片发回当�
 
 PGlite 或 PostgreSQL 保存会话绑定、群模式、事件幂等、任务和执行记录；持久卷保存 Markdown 记忆、Pi JSONL 和工作区。备份与迁移需要保留两部分。
 
-默认工作区为用户主目录下的 `~/.larkmesh/workspace`。受限模式下 Bash 需要系统沙箱，完全访问模式下可修改进程可访问的文件。详见[目录授权](docs/configuration.md#工作区与授权)。 可在管理后台配置渠道白名单；部署仍应限制机器人可用范围、系统权限、文件挂载、网络和资源权限。共享记忆对各会话共享。
+全新安装默认使用 `~/.dofinch/workspace`，升级时可继续使用原工作区。受限模式下 Bash 需要系统沙箱，完全访问模式下可修改进程可访问的文件。详见[目录授权](docs/configuration.md#工作区与授权)。可在管理后台配置渠道白名单。部署时仍应限制机器人可用范围、系统权限、文件挂载、网络和资源权限。共享记忆对各会话共享。
 
 目前面向单实例；尚无多实例选主、长任务续租或通用群事件自动化规则。完整限制见 [能力文档](docs/capabilities.md) 和 [安全政策](SECURITY.md)。
 
@@ -203,7 +203,7 @@ PGlite 或 PostgreSQL 保存会话绑定、群模式、事件幂等、任务和�
 
 | 文档 | 内容 |
 |---|---|
-| [配置](docs/configuration.md) | TLS、模型、飞书授权和 Skill |
+| [配置](docs/configuration.md) | 数据目录、旧版兼容、模型、渠道和 Skill |
 | [部署](docs/deployment.md) | Node.js / Docker、持久化、验收和升级 |
 | [架构](docs/architecture.md) | 模块职责、依赖和状态边界 |
 | [贡献指南](CONTRIBUTING.md) | 开发规范、中文注释和验证要求 |

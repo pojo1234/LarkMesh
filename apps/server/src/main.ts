@@ -3,12 +3,12 @@ import { loadEnvConfig } from "../../../packages/core/src/config.js";
 import { join } from "node:path";
 
 const preview = process.argv.includes("--preview");
-if (preview) process.env.LARKMESH_DEFAULT_WORKSPACE = join(".data", "preview", "workspace");
+if (preview) process.env.DOFINCH_DEFAULT_WORKSPACE = join(".data", "preview", "workspace");
 const config = loadEnvConfig(preview ? {
-  DATABASE_DRIVER: "pglite", LARKMESH_DATA_DIR: ".data/preview/runtime", PORT: process.env.PORT ?? "8081",
+  DATABASE_DRIVER: "pglite", DOFINCH_DATA_DIR: ".data/preview/runtime", PORT: process.env.PORT ?? "8081",
 } : process.env);
 const runtime = await startRuntime(config);
-console.info(`LarkMesh listening on ${config.host}:${runtime.port}`, { database: config.databaseDriver, dataDir: config.dataDir });
+console.info(`松雀 DoFinch listening on ${config.host}:${runtime.port}`, { database: config.databaseDriver, dataDir: config.dataDir });
 
 function shutdown() {
   void runtime.stop().then(() => process.exit(0), error => {

@@ -13,7 +13,7 @@ import { stableId, WriteQueue } from "../packages/core/src/storage.js";
 const input = { prompt: "统计日报", history: [] };
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "lm-center-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-center-"));
   const messages = join(root, "web");
   const file = join(root, "notifications.json");
   const desktop: string[][] = [];

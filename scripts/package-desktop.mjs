@@ -7,20 +7,20 @@ import { tmpdir } from "node:os";
 import { build } from "electron-builder";
 
 const require = createRequire(import.meta.url);
-const stage = mkdtempSync(join(tmpdir(), "larkmesh-build-"));
+const stage = mkdtempSync(join(tmpdir(), "dofinch-build-"));
 const manifest = dir => JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 const root = manifest(".");
 const desktop = manifest("apps/desktop");
 const dependencies = {};
 for (const dir of ["apps/desktop", "apps/web", "packages/core", "packages/database", "packages/shared"]) {
   for (const [lib, version] of Object.entries(manifest(dir).dependencies)) {
-    if (!lib.startsWith("@larkmesh/")) dependencies[lib] = version;
+    if (!lib.startsWith("@dofinch/")) dependencies[lib] = version;
   }
 }
 
 try {
   writeFileSync(join(stage, "package.json"), JSON.stringify({
-    name: root.name, description: root.description, version: root.version, author: "LarkMesh",
+    name: root.name, description: root.description, version: root.version, author: "DoFinch",
     repository: root.repository, license: root.license, type: "module", main: "apps/desktop/src/main/index.cjs", dependencies,
   }, null, 2));
   for (const file of ["yarn.lock", "LICENSE"]) cpSync(file, join(stage, file));

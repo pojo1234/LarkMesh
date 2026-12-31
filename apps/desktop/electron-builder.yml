@@ -1,6 +1,7 @@
+# 现有安装、通知权限和更新均依赖此标识，保留原值。
 appId: com.larkmesh.desktop
-productName: LarkMesh
-artifactName: "LarkMesh-${version}-${os}-${arch}.${ext}"
+productName: DoFinch
+artifactName: "DoFinch-${version}-${os}-${arch}.${ext}"
 # PGlite WASM、Pi 工具及 Skill 需要真实的文件路径。
 asar: false
 npmRebuild: false

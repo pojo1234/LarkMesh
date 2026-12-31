@@ -1,5 +1,5 @@
 /** 构造钉钉 AI 卡片内容并解析用户的单选回调。 */
-import type { SelectionCard } from "../../interaction/selection.js";
+import { selectionKey, selectionTokenFromKey, type SelectionCard } from "../../interaction/selection.js";
 
 const catalogId = "https://dingtalk.com/card/a2ui/catalogs/public/catalog.json";
 type Component = Record<string, unknown> & { id: string };
@@ -9,7 +9,7 @@ export function cardComponents(text: string, selection?: SelectionCard): Compone
   const buttons: Component[] = selection?.options.flatMap(({ label, token }, index) => [
     {
       id: `choice-${index}`, component: "Button", child: `choice-label-${index}`,
-      action: { event: { name: "larkmesh_selection", context: { actionId: `lmsel:${token}` } } },
+      action: { event: { name: "dofinch_selection", context: { actionId: selectionKey(token) } } },
     },
     { id: `choice-label-${index}`, component: "Text", text: label },
   ]) ?? [];
@@ -51,8 +51,9 @@ export function parseDingtalkSelection(raw: unknown): { userId: string; token: s
   const tokens = new Set<string>();
   const find = (value: unknown, depth: number): void => {
     if (depth === 0) return;
-    if (typeof value === "string" && value.startsWith("lmsel:")) {
-      tokens.add(value.slice(6));
+    const token = selectionTokenFromKey(value);
+    if (token !== undefined) {
+      tokens.add(token);
       return;
     }
     if (Array.isArray(value)) {

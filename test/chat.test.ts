@@ -56,7 +56,7 @@ test("调试流屏蔽上游异常，浏览器断开会中止运行", async t => 
 });
 
 test("真实 Pi 会话向本地模拟模型发送 Skill、历史和附件，只声明两个调试工具", async t => {
-  const root = await mkdtemp(join(tmpdir(), "larkmesh-chat-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-chat-"));
   const paths = await initDataPaths(root);
   const skills = join(root, "skills");
   await mkdir(join(skills, "sample"), { recursive: true });

@@ -100,88 +100,102 @@ async function renderStudio(key, view) {
   );
 }
 function stHome(root, data, settings, status, jobs) {
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
   const usage = data.usage.filter((u) => u.date === today);
-  const sum = (key) => usage.reduce((n, u) => n + u[key], 0).toLocaleString();
+  const sum = (key) => usage.reduce((n, u) => n + Number(u[key]), 0).toLocaleString();
   const upcoming = jobs.filter(j => j.enabled && j.nextRunAt).sort((a,b) => a.nextRunAt.localeCompare(b.nextRunAt));
-  const active = status.channels.filter((c) => c.state === "connected").length;
-  const guide = !data.setup && (!status.model.enabled || sessionStorage.getItem("setup") === "started");
+  const active = status.channels.filter((c) => ["connected", "ready"].includes(c.state)).length;
+  const enabled = status.model.enabled;
+  const guide = !data.setup && (!enabled || sessionStorage.getItem("setup") === "started");
   if (guide) sessionStorage.setItem("setup", "started");
+  const workspace = settings.workspace.activeRoot;
+  const folder = workspace.split(/[\\/]/).filter(Boolean).at(-1) || workspace;
   const steps = [
-    ["model", "连接模型", settings.model.modelId || "选择服务商并测试密钥", settings.model.enabled],
-    ["assistant", "设定助手", settings.assistant.name, settings.assistant.revision > 1],
-    ["workspace", "确认工作区", settings.workspace.activeRoot, !settings.workspace.restartRequired],
-    ["channels", "接入机器人（可选）", "飞书、企业微信或钉钉", active > 0],
+    ["model", "server", "连接模型", settings.model.modelId || "选择模型服务商并测试连接", enabled],
+    ["assistant", "bot", "设定助手", settings.assistant.name + " · 自定义名称和回复风格", settings.assistant.revision > 1],
+    ["workspace", "folder", "确认工作区", folder + " · 保存工作文件和共享记忆", !settings.workspace.restartRequired],
+    ["channels", "radio", "接入机器人", "飞书、企业微信或钉钉，可选", active > 0],
   ];
-  const setup = panel(
-    "开始使用 LarkMesh",
-    steps
-      .map(([id, title, sub, done], i) =>
-        stRow(i + 1 + "  " + title, sub, stButton(id, "配置"), done ? badge("已就绪", "good") : ""),
-      )
-      .join("") +
-      `<div class="panel-body actions">${stButton("chat", "发起首次对话", true)}${stButton("skip", "完成引导")}</div>`,
-  );
-  const title = status.model.enabled ? status.agentName + " · " + status.model.modelId : "尚未连接模型";
+  const setup = `<section id="first-steps" class="panel" ${guide ? "" : "hidden"}>
+    <div class="panel-head"><h2>快速开始</h2><button data-st="skip" class="quiet">${enabled ? "完成引导" : "稍后设置"}</button></div>
+    ${steps.map(([id, symbol, label, sub, done]) =>
+      `<button type="button" class="step" data-st="${id}" title="${esc(id === "workspace" ? workspace : sub)}">
+        ${icon(symbol)}<span><strong>${label}</strong><small>${esc(sub)}</small></span>
+        ${done ? `<span class="ready">${icon("check")}已就绪</span>` : ""}${icon("chevron-right")}
+      </button>`).join("")}</section>`;
+  const hour = now.getHours();
+  const greeting = hour < 6 || hour >= 18 ? "晚上好" : hour < 12 ? "早上好" : hour < 14 ? "中午好" : "下午好";
+  const day = now.toLocaleDateString("zh-CN", { month: "long", day: "numeric" }) + "  " + now.toLocaleDateString("zh-CN", { weekday: "long" });
+  const empty = (symbol, text) => `<div class="home-empty">${icon(symbol)}<p>${text}</p></div>`;
+  const more = (key, label) => `<button class="quiet" data-st="${key}">${label}${icon("chevron-right")}</button>`;
+  root.classList.add("dashboard");
   root.innerHTML =
-    (guide ? setup : "") +
-    `<div class="st-summary"><div><strong>${esc(title)}</strong><div class="helper">${esc(settings.workspace.activeRoot)}</div></div>
-    <div class="actions">${stButton("guide", "设置引导")}${stButton("chat", "新建对话", true)}</div></div>
-    <div class="st-metrics">${[
-      ["今日 Token", sum("tokens")],
-      ["今日模型调用", sum("calls")],
-      ["在线渠道", active + " / 3"],
-      ["已启用任务", upcoming.length],
-    ]
-      .map(([label, n]) => `<div><div class="helper">${label}</div><b>${n}</b></div>`)
-      .join("")}</div>
-    <div class="st-grid">${panel("最近对话", data.chats.map((t, i) => stRow(t.title.slice(0, 50), date(t.updated), stButton("resume:" + i, "继续"))).join("") || stEmpty("发起对话后，在这里继续工作"), stButton("chat", "新建"))}
-    ${panel("最近产物", data.recent.map((f, i) => stRow(f.path.slice(8), date(f.modified), stButton("read:" + i, "查看"))).join("") || stEmpty("outputs 中还没有文件"), stButton("files", "全部文件"))}</div>
-    ${panel(
-      "模型用量 · UTC",
-      table(
-        ["日期", "模型", "来源", "调用", "Token"],
-        data.usage
-          .slice()
-          .reverse()
-          .slice(0, 100)
-          .map(
-            (u) =>
-              `<td>${esc(u.date)}</td><td>${esc(u.model)}</td><td>${esc(names[u.channel] || u.channel)}</td><td>${u.calls}</td><td>${u.tokens}</td>`,
-          ),
-        "暂无模型调用记录",
-      ),
-      stButton("models", "管理模型"),
-    )}
+    `<section class="st-summary greeting">
+      <div>
+        <div class="day">${day}</div>
+        <h2>${enabled ? greeting : "你好"}，我是${esc(status.agentName)}</h2>
+        ${enabled
+          ? `<div class="current-model"><span>${esc(status.model.modelId || status.model.provider)}</span>
+              <button data-st="workspace" title="${esc(workspace)}">${icon("folder")}<span>${esc(folder)}</span></button></div>`
+          : `<p>连接模型，开始第一次对话。</p>`}
+        <div class="actions">
+          <button class="primary" data-st="${enabled ? "chat" : "model"}">${icon(enabled ? "compose" : "plus")}${enabled ? "新建对话" : "连接模型"}</button>
+          <button data-st="guide" aria-controls="first-steps" aria-expanded="${guide}">${icon("settings-2")}设置引导</button>
+        </div>
+      </div>
+    </section>
+    ${setup}
+    <section class="st-metrics panel" aria-label="运行概览">${[
+      ["box", "今日 Token", sum("tokens"), "usage"],
+      ["activity", "今日模型调用", sum("calls"), "usage"],
+      ["radio", "在线渠道", `${active} <small>/ ${status.channels.length}</small>`, "channels"],
+      ["calendar-clock", "已启用任务", jobs.filter(j => j.enabled).length, "jobs"],
+    ].map(([symbol, label, n, action]) =>
+      `<button data-st="${action}" title="${action === "usage" ? "查看模型用量（UTC）" : label}">${icon(symbol)}<span>${label}</span><b>${n}</b></button>`,
+    ).join("")}</section>
+    <div class="st-grid">${panel("最近对话",
+      data.chats.map((t, i) => stRow(t.title.slice(0, 50), date(t.updated), more("resume:" + i, "继续"))).join("") ||
+        empty("messages-square", "开始对话后，可以在这里继续"), more("chat", "新建对话"))}
+    ${panel("最近文件", data.recent.map((f, i) => stRow(f.path.slice(8), date(f.modified), more("read:" + i, "查看"))).join("") ||
+        empty("folder", "工作区的输出文件会出现在这里"), more("files", "全部文件"))}</div>
     ${panel(
       "待执行任务",
-      upcoming
-        .slice(0, 3)
-        .map((j, i) => {
-          const blocked = !status.scheduler || status.channels.some(c => c.id === j.delivery.channel && !c.enabled);
-          const channel = j.delivery.channel === "web" ? "Web Chat" : names[j.delivery.channel];
-          return stRow(j.name || j.instruction, channel + " · " + date(j.nextRunAt), stButton("task:" + i, "详情"),
-            blocked ? badge("暂不可投递", "warn") : "");
-        })
-        .join("") || stEmpty(jobs.length ? "暂无待执行计划，已停用和历史任务可在任务列表查看。" : "暂无任务，可前往任务列表新建计划。"),
-      stButton("jobs", "查看任务"),
-    )}`;
+      upcoming.slice(0, 3).map((j, i) => {
+        const blocked = !status.scheduler || status.channels.some(c => c.id === j.delivery.channel && !c.enabled);
+        const channel = j.delivery.channel === "web" ? "Web Chat" : names[j.delivery.channel];
+        return stRow(j.name || j.instruction, channel + " · " + date(j.nextRunAt), more("task:" + i, "详情"),
+          blocked ? badge("暂不可投递", "warn") : "");
+      }).join("") || empty("calendar-clock", jobs.length ? "暂无待执行计划" : "暂无计划，前往任务中心创建一个任务"),
+      more("jobs", "任务中心"),
+    )}
+    <div id="usage" tabindex="-1">${panel(
+      "模型用量 · UTC",
+      table(["日期", "模型", "来源", "调用", "Token"],
+        data.usage.slice().reverse().slice(0, 100).map((u) =>
+          `<td>${esc(u.date)}</td><td>${esc(u.model)}</td><td>${esc(names[u.channel] || u.channel)}</td><td>${u.calls}</td><td>${u.tokens}</td>`),
+        "暂无模型调用记录"),
+      more("models", "管理模型"),
+    )}</div>`;
   bindStudio(root, async (key, i) => {
     if (key === "guide") {
-      if (!guide && !root.dataset.guide) root.insertAdjacentHTML("afterbegin", setup);
-      root.dataset.guide = "1";
-      root.scrollIntoView();
+      const steps = root.querySelector("#first-steps");
+      steps.hidden = !steps.hidden;
+      root.querySelector("[data-st=guide]").setAttribute("aria-expanded", String(!steps.hidden));
+      if (!steps.hidden) steps.scrollIntoView({ block: "nearest" });
+    } else if (key === "usage") {
+      byId("usage").focus();
     } else if (key === "skip") {
       await studio("setup");
       await loadPage();
     } else if (key === "task") { openTaskId = upcoming[i].id; location.hash = "jobs"; }
     else if (key === "resume") goChat("", data.chats[i].id);
     else if (key === "read") await previewFile(data.recent[i].path);
-    else if (key === "model") modelDialog(settings, null, true);
+    else if (key === "model") enabled ? goService("model") : modelDialog(settings, null, true);
     else if (key === "assistant" || key === "workspace") goService(key);
     else if (key === "chat") {
-      if (status.model.enabled) {
-        await studio("setup");
+      if (enabled) {
+        if (!data.setup) await studio("setup");
         goChat();
       } else modelDialog(settings, null, true);
     } else location.hash = key;
@@ -209,7 +223,7 @@ function modelDialog(settings, item, first = false) {
     ${stSelect("thinkingLevel", "思考级别", current.thinkingLevels, m.thinkingLevel || "off")}</div>
     ${stField("baseUrl", "服务地址", m.baseUrl)}${stField("apiKey", item ? "API Key · 地址不变时留空保留" : "API Key", "", "password")}
     ${stField("modelId", "模型 ID", m.modelId)}<datalist id="discovered"></datalist>
-    <label><input type="checkbox" name="vision" ${m.vision ? "checked" : ""}> 支持视觉输入</label>
+    <label class="check-label"><input type="checkbox" name="vision" ${m.vision ? "checked" : ""}> 支持视觉输入</label>
     <div class="helper">预设可修改。测试会发送一次短请求，可能产生费用。</div>
     <div class="actions">${stButton("discover", "获取模型")}${stButton("test", "测试连接")}${first ? "" : stButton("save", "保存")}${stButton("enable", "保存并设为默认", true)}</div>`,
     async (action, b, form) => {
@@ -310,7 +324,7 @@ function stFiles(root, data) {
     fileDir || "Workspace",
     `<div class="panel-body actions">
     ${fileDir ? stButton("up", "上一级") : ""}<input id="st-query" aria-label="搜索文件" placeholder="搜索当前目录及子目录" value="${esc(fileQuery)}">${stButton("search", "搜索")}
-    <input hidden type="file" id="st-upload">${window.larkmeshDesktop ? stButton("native", "打开工作目录") : ""}</div>` +
+    <input hidden type="file" id="st-upload">${dofinchDesktop ? stButton("native", "打开工作目录") : ""}</div>` +
       (data.entries
         .map((f, i) =>
           stRow(
@@ -339,7 +353,7 @@ function stFiles(root, data) {
     }
   };
   bindStudio(root, async (key, i) => {
-    if (key === "native") return window.larkmeshDesktop.openWorkspace();
+    if (key === "native") return dofinchDesktop.openWorkspace();
     if (key === "upload") return byId("st-upload").click();
     if (key === "open" && !data.entries[i].dir) return previewFile(data.entries[i].path);
     if (key === "up") fileDir = fileDir.split("/").slice(0, -1).join("/");

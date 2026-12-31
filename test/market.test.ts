@@ -8,7 +8,7 @@ import { loadSkills } from "@earendil-works/pi-coding-agent";
 import { SkillLibrary } from "../packages/core/src/admin/skills.js";
 
 async function inLibrary(run: (library: SkillLibrary, root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), "lm-market-"));
+  const root = await mkdtemp(join(tmpdir(), "dofinch-market-"));
   try {
     await run(new SkillLibrary(root), root);
   } finally {
@@ -62,7 +62,7 @@ test("社区仓库更新按预览内容校验，保留来源与上一版，仅�
       '  version: "' + version + '"',
       "  openclaw:",
       "    requires:",
-      "      bins: [node, missing-cli-for-lm-test]",
+      "      bins: [node, missing-cli-for-dofinch-test]",
       "---",
       "社区指令",
     ].join("\n");
@@ -75,7 +75,7 @@ test("社区仓库更新按预览内容校验，保留来源与上一版，仅�
   await inLibrary(async (library, root) => {
     const preview = await library.market.request({ action: "preview", github });
     assert.ok(!Array.isArray(preview));
-    assert.deepEqual(preview.missing, ["missing-cli-for-lm-test"]);
+    assert.deepEqual(preview.missing, ["missing-cli-for-dofinch-test"]);
     await library.install({ github, expected: preview.revision }, []);
     assert.deepEqual(await readdir(join(library.directory, name)), ["SKILL.md"]);
     const persisted = new SkillLibrary(root);

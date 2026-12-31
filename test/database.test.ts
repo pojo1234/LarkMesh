@@ -23,7 +23,7 @@ for (const driver of ["postgres", "pglite"] as const) test(driver + " stores pre
   skip: driver === "postgres" && !process.env.TEST_DATABASE_URL,
 }, async t => {
   // 仅连接显式配置的测试库，绝不从开发者的 DATABASE_URL 读取业务数据。
-  const dataDir = await mkdtemp(join(tmpdir(), "lm-db-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "dofinch-db-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const pool = await openDatabase(driver === "postgres"
     ? { databaseDriver: driver, databaseUrl: process.env.TEST_DATABASE_URL!, databaseSslMode: "disable", dataDir }

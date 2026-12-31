@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { initDataPaths } from "../packages/core/src/storage.js";
-import { initWorkspace, WorkspaceAccess } from "../packages/core/src/workspace.js";
+import { defaultWorkspace, initWorkspace, WorkspaceAccess } from "../packages/core/src/workspace.js";
+
+test("默认工作区保留原有路径，显式工作区和 DoFinch 名称分别优先", async t => {
+  const home = await mkdtemp(join(tmpdir(), "dofinch-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const current = join(home, ".dofinch", "workspace");
+  const legacy = join(home, ".larkmesh", "workspace");
+  assert.equal(defaultWorkspace({}, home), current);
+  await mkdir(legacy, { recursive: true });
+  assert.equal(defaultWorkspace({}, home), legacy);
+  await mkdir(current, { recursive: true });
+  assert.equal(defaultWorkspace({}, home), current);
+  const env = { LARKMESH_DEFAULT_WORKSPACE: join(home, "custom") };
+  assert.equal(defaultWorkspace(env, home), env.LARKMESH_DEFAULT_WORKSPACE);
+  assert.equal(defaultWorkspace({ ...env, DOFINCH_DEFAULT_WORKSPACE: legacy }, home), legacy);
+});
 
 test("首次迁移保留原记忆，切换工作区不重复导入", async t => {
-  const base = await mkdtemp(join(tmpdir(), "lm-memory-"));
+  const base = await mkdtemp(join(tmpdir(), "dofinch-memory-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   const data = await initDataPaths(join(base, "runtime"));
   const original = data.longTermMemory;
@@ -22,7 +37,7 @@ test("首次迁移保留原记忆，切换工作区不重复导入", async t => 
 });
 
 test("外部目录按实际路径审批，区分单次、会话、只读和撤销", async t => {
-  const base = await realpath(await mkdtemp(join(tmpdir(), "lm-access-")));
+  const base = await realpath(await mkdtemp(join(tmpdir(), "dofinch-access-")));
   t.after(() => rm(base, { recursive: true, force: true }));
   const data = await initDataPaths(join(base, "runtime"));
   const root = await initWorkspace(data, join(base, "workspace"));

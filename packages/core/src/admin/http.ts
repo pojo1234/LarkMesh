@@ -51,6 +51,9 @@ function json(response: ServerResponse, code: number, body: unknown) {
 }
 
 const assets = new Map([
+  ["/admin/dofinch.svg", ["dofinch.svg", "image/svg+xml"]],
+  ["/admin/pines.svg", ["pines.svg", "image/svg+xml"]],
+  ["/admin/home.css", ["home.css", "text/css"]],
   ["/admin/tasks.js", ["tasks.js", "text/javascript"]],
   ["/admin/tasks.css", ["tasks.css", "text/css"]],
   ["/admin/market.css", ["market.css", "text/css"]],

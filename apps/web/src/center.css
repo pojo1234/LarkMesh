@@ -132,9 +132,9 @@
   }
 }
 @media (max-width: 370px) {
-  .toolbar #jump {
-    display: none;
-  }
+  .toolbar #jump { display: none; }
+  #refresh { margin-left: auto; }
+  .toolbar { gap: 2px; }
   #theme button {
     min-width: 28px;
   }

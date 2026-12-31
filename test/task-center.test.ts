@@ -23,7 +23,7 @@ const fields = {
 };
 
 test("task center preserves targets and retries a failed run independently of its schedule", async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), "lm-tasks-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "dofinch-tasks-"));
   const db = await openDatabase({ databaseDriver: "pglite", dataDir });
   t.after(async () => {
     await db.end();

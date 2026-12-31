@@ -6,6 +6,15 @@ export const record = (value: unknown): UnknownRecord => (value && typeof value 
 /** 将空字符串或非字符串视为缺失字段。 */
 export const optionalString = (value: unknown): string | undefined => typeof value === "string" && value ? value : undefined;
 
+/** 兼容新旧单选卡片及飞书 SDK 的两种事件包装。 */
+export function parseFeishuSelection(data: unknown) {
+  const event = record(record(data).event ?? data);
+  const userId = optionalString(record(event.operator).open_id);
+  const value = record(record(event.action).value);
+  const token = optionalString(value.dofinch_selection ?? value.larkmesh_selection);
+  if (userId && token) return { userId, token };
+}
+
 /** 兼容字符串和对象两种提及标识。 */
 const mentionOpenId = (value: unknown): string | undefined => {
   const mention = record(value);

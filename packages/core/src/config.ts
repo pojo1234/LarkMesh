@@ -3,6 +3,18 @@ import type { PostgresConfig, StorageConfig } from "../../shared/src/storage.js"
 import { defaultDataDir } from "./storage.js";
 import { resolve } from "node:path";
 
+export const defaultAssistantName = "松雀";
+
+/** 将旧版默认值映射到新名称，不批量改写数据库或用户的自定义名称。 */
+export function normalizeAssistantName(name: string) {
+  return name === "LarkMesh" ? defaultAssistantName : name;
+}
+
+/** 新部署使用 DOFINCH_*。保留原名称兼容旧 .env 和部署清单。 */
+export function dofinchEnv(env: NodeJS.ProcessEnv, key: string) {
+  return env[`DOFINCH_${key}`] ?? env[`LARKMESH_${key}`];
+}
+
 /** 环境变量、后台校验和下拉列表共用同一份可选值。 */
 export const modelApis = {
   "openai-responses": "OpenAI Responses",
@@ -102,7 +114,7 @@ export function loadPostgresConfig(env: NodeJS.ProcessEnv = process.env): Postgr
 
 export function loadDatabaseConfig(env: NodeJS.ProcessEnv = process.env): StorageConfig {
   const driver = env.DATABASE_DRIVER ?? (env.DATABASE_URL !== undefined ? "postgres" : "pglite");
-  const root = env.LARKMESH_DATA_DIR?.trim();
+  const root = dofinchEnv(env, "DATA_DIR")?.trim();
   if (driver === "postgres") return { ...loadPostgresConfig(env), dataDir: resolve(root || ".data") };
   if (driver !== "pglite") throw new Error("DATABASE_DRIVER 必须是 postgres 或 pglite");
   return { databaseDriver: "pglite", dataDir: resolve(root || defaultDataDir(env)) };

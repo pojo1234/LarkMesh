@@ -1,6 +1,8 @@
+const dofinchDesktop = window.dofinchDesktop ?? window.larkmeshDesktop;
+
 /** 普通浏览器不注册原生操作，管理表单继续允许手动输入服务端路径。 */
 function attachDesktopActions(container, current) {
-  const bridge = window.larkmeshDesktop;
+  const bridge = dofinchDesktop;
   if (!bridge) return;
   function action(parent, label, run) {
     const button = document.createElement("button");

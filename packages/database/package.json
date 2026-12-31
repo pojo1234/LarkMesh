@@ -1,5 +1,5 @@
 {
-  "name": "@larkmesh/database",
+  "name": "@dofinch/database",
   "version": "0.3.0-beta.1",
   "private": true,
   "type": "module",
@@ -7,6 +7,6 @@
     "pg": "8.16.3",
     "proper-lockfile": "4.1.2",
     "@electric-sql/pglite": "0.6.4",
-    "@larkmesh/shared": "0.3.0-beta.1"
+    "@dofinch/shared": "0.3.0-beta.1"
   }
 }

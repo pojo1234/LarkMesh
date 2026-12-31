@@ -4,7 +4,7 @@ const byId = (id) => document.getElementById(id);
 const content = byId("content");
 const feedback = byId("feedback");
 const theme = byId("theme");
-const themeKey = "larkmesh.admin.theme";
+const themeKey = "dofinch.admin.theme";
 
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(value) {
@@ -13,7 +13,7 @@ function applyTheme(value) {
   for (const button of theme.children) button.setAttribute("aria-pressed", String(button.dataset.theme === mode));
   theme.dataset.mode = mode;
 }
-try { applyTheme(localStorage.getItem(themeKey)); }
+try { applyTheme(localStorage.getItem(themeKey) ?? localStorage.getItem("larkmesh.admin.theme")); }
 catch { applyTheme("auto"); }
 systemTheme.addEventListener("change", () => applyTheme(theme.dataset.mode));
 theme.addEventListener("click", (event) => {
@@ -26,10 +26,19 @@ for (const link of document.querySelectorAll("nav a")) {
   link.title = link.textContent;
   link.setAttribute("aria-label", link.textContent);
 }
-byId("collapse").onclick = function () {
-  const closed = byId("console").classList.toggle("collapsed");
-  this.title = closed ? "展开侧栏" : "折叠侧栏";
-  this.setAttribute("aria-label", this.title);
+byId("about-button").onclick = () => byId("about").showModal();
+function setSidebar(closed) {
+  const control = byId("collapse");
+  byId("console").classList.toggle("collapsed", closed);
+  control.title = closed ? "展开侧栏" : "折叠侧栏";
+  control.setAttribute("aria-label", control.title);
+  control.setAttribute("aria-expanded", String(!closed));
+}
+try { setSidebar(localStorage.getItem("dofinch.sidebar") === "compact"); } catch { /* 默认展开 */ }
+byId("collapse").onclick = () => {
+  const compact = !byId("console").classList.contains("collapsed");
+  setSidebar(compact);
+  try { localStorage.setItem("dofinch.sidebar", compact ? "compact" : "full"); } catch { /* 本次有效 */ }
 };
 function icon(name) {
   return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -124,8 +133,9 @@ function channelsPage() {
       <td><div class="actions channel-actions">
         <button type="button" class="switch" role="switch" aria-checked="${channel.enabled}" aria-label="启用${esc(names[channel.id])}渠道" data-mode="${esc(channel.id)}" ${channel.configured ? "" : 'disabled'}><span aria-hidden="true"></span></button>
         <button type="button" data-bot-config="${esc(channel.id)}" aria-label="配置机器人（${esc(names[channel.id])}）">配置机器人</button>
+        ${manualLink(channel.id)}
       </div></td>`;
-  }), "暂无渠道。", "渠道连接", "channel-table"), '<span class="helper">点击接入模式可设置权限</span>')
+  }), "暂无渠道。", "渠道连接", "channel-table"), `<div class="channel-help"><span class="helper">点击接入模式可设置权限</span>${manualLink()}</div>`)
   + panel("模型配置", `<div class="panel-body model-grid"><div><strong>提供方</strong><p class="muted">${model.enabled ? esc(model.provider) : "未启用"}</p></div>
       <div><strong>思考级别</strong><p class="muted">${model.enabled ? esc(({ low: "低", medium: "中", high: "高" })[model.thinking] || model.thinking) : "—"}</p></div>
       <div><strong>视觉能力</strong><p class="muted">${model.enabled && model.vision ? "已启用" : "未启用"}</p></div>
@@ -225,18 +235,28 @@ async function activityPage(view) {
     '<p class="empty">没有符合筛选条件的运行记录。</p>');
 }
 
-/** 解析地址中的页面名，未知页面回到渠道列表。 */
+/** 解析地址中的页面名，未知页面回到工作台。 */
 function page() { const value = location.hash.slice(1); return Object.hasOwn(namesFor, value) ? value : "home"; }
 /** 加载当前页面所需的数据并更新导航和焦点。 */
 async function loadPage(forceFocus = false) {
   leaveChat();
   const view = ++loading;
   const current = page();
+  document.body.dataset.page = current;
   byId("title").textContent = namesFor[current][0];
+  document.title = namesFor[current][0] + " · 松雀 DoFinch";
   byId("description").textContent = namesFor[current][1];
   for (const link of document.querySelectorAll("nav a")) {
     if (link.hash === `#${current}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
+  }
+  const active = document.querySelector('nav [aria-current]');
+  if (active && active.offsetParent && active.parentElement.scrollHeight > active.parentElement.clientHeight) {
+    const nav = active.parentElement;
+    const bounds = nav.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.top < bounds.top) nav.scrollTop -= bounds.top - item.top;
+    if (item.bottom > bounds.bottom) nav.scrollTop += item.bottom - bounds.bottom;
   }
   byId("more-nav").classList.toggle("selected", !["home","chat","sessions","jobs"].includes(current));
   if (forceFocus) { window.scrollTo(0, 0); byId("main").focus({ preventScroll: true }); }
@@ -412,17 +432,27 @@ async function savePolicy(settings) {
   await loadPage();
   showFeedback("配置已保存。");
 }
-// 上线后将 tutorial 填为各渠道的飞书文档地址。留空时不渲染无效链接。
+/** 章节锚点是飞书标题块的 ID，重建标题后需要同步更新。 */
+const manualUrl = "https://my.feishu.cn/docx/TnnadgJbSoW3w2xDWgEciTDVnyh";
 const setupGuides = {
-  feishu: { tutorial: "", portal: "https://open.feishu.cn/app", note: "创建自建应用，启用机器人并订阅消息事件。发布应用后再接入。" },
-  wecom: { tutorial: "", portal: "https://work.weixin.qq.com/", note: "创建智能机器人，开启 API 模式和长连接。测试会短暂认证尚未接入的机器人。" },
-  dingtalk: { tutorial: "", portal: "https://open-dev.dingtalk.com/", note: "创建企业内部应用，添加机器人并启用 Stream 模式。请按需开通消息和卡片权限。" },
+  feishu: { anchor: "doxcn8NyTBuRCUp79zRXE26qArb", portal: "https://open.feishu.cn/app" },
+  wecom: { anchor: "doxcnJg1Lxbe2tbRE2Gzj6lYElc", portal: "https://work.weixin.qq.com/" },
+  dingtalk: { anchor: "doxcnXN81W797aB0TRMOSwsY2hc", portal: "https://open-dev.dingtalk.com/" },
 };
+for (const link of document.querySelectorAll("a[data-manual]")) link.href = manualUrl;
+
+function manualLink(channel) {
+  const href = channel ? manualUrl + "#" + setupGuides[channel].anchor : manualUrl;
+  const label = channel ? "接入教程" : "使用手册";
+  return `<a class="manual-link" href="${href}" target="_blank" rel="noopener noreferrer"
+    aria-label="${names[channel] ?? ""}${label}（在飞书中打开）">${label} <span aria-hidden="true">↗</span></a>`;
+}
+
 function guide(channel) {
-  const { tutorial, portal, note } = setupGuides[channel];
-  return `<div class="setup-guide"><strong>首次接入${esc(names[channel])}</strong><p>${esc(note)}</p>
-    <a href="${portal}" target="_blank" rel="noopener noreferrer">前往开放平台 ↗</a>
-    ${tutorial ? `<a href="${esc(tutorial)}" target="_blank" rel="noopener noreferrer">接入教程 ↗</a>` : ""}</div>`;
+  return `<div class="channel-help">
+    ${manualLink(channel)}
+    <a href="${setupGuides[channel].portal}" target="_blank" rel="noopener noreferrer">${channel === "wecom" ? "前往管理端" : "前往开放平台"} ↗</a>
+  </div>`;
 }
 
 const explanations = {
@@ -526,7 +556,7 @@ async function openBotSettings(channel) {
         <input id="bot-hint" name="identityHint" value="${esc(saved.identityHint)}" maxlength="256" spellcheck="false"></div>` : ""}
       ${channel === "feishu" ? `<div class="field"><label for="bot-limit">图片大小上限（字节）</label>
         <input id="bot-limit" name="maxImageBytes" type="number" min="1" max="20000000" required value="${esc(saved.maxImageBytes)}"></div>` : ""}
-      ${channel === "dingtalk" ? `<label><input type="checkbox" name="cardsEnabled" ${saved.cardsEnabled ? "checked" : ""}> 启用 AI 卡片</label>` : ""}
+      ${channel === "dingtalk" ? `<label class="check-label"><input type="checkbox" name="cardsEnabled" ${saved.cardsEnabled ? "checked" : ""}> 启用 AI 卡片</label>` : ""}
       <p class="error-text" role="alert" tabindex="-1" hidden></p>
       <p class="feedback" id="bot-test" role="status"></p>
       <div class="actions"><button type="submit" value="test">测试连接</button>
@@ -737,15 +767,16 @@ const palette = byId("palette");
 const search = palette.querySelector("input");
 const results = byId("results");
 const destinations = [
-  ...Array.from(document.querySelectorAll("nav a"), a => [a.textContent, a.hash]),
+  ...Array.from(document.querySelectorAll("nav a"), a => [a.textContent, a.hash, "", a.querySelector("use").getAttribute("href").replace(/^#i-/, "")]),
   ...Object.entries(serviceNames).map(([id, name]) => [`服务配置 / ${name}`, "#services", id]),
 ];
 function listDestinations() {
   results.replaceChildren();
-  for (const [label, hash, section] of destinations) {
-    if (!label.toLowerCase().includes(search.value.trim().toLowerCase())) continue;
+  for (const [label, hash, section, symbol = "settings-2"] of destinations) {
+    const keywords = [label, hash.slice(1), section];
+    if (!keywords.join(" ").toLowerCase().includes(search.value.trim().toLowerCase())) continue;
     const button = document.createElement("button");
-    button.textContent = label;
+    button.innerHTML = icon(symbol) + esc(label) + icon("chevron-right");
     button.onclick = () => {
       palette.close();
       const changed = section && selectedService !== section;
@@ -772,7 +803,13 @@ document.addEventListener("keydown", (event) => {
   }
 });
 palette.onkeydown = (event) => {
-  if (event.key === "Enter" && event.target === search) results.firstElementChild?.click();
+  if (event.isComposing) return;
+  if (event.key === "Enter" && event.target === search) {
+    // 对话框关闭后焦点回到触发按钮，阻止同一个 Enter 再次点击它。
+    event.preventDefault();
+    results.firstElementChild?.click();
+    return;
+  }
   if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
   event.preventDefault();
   const controls = [search, ...results.children];

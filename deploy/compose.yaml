@@ -2,6 +2,7 @@ services:
   db:
     image: postgres:16
     environment:
+      # 沿用原本地开发库的名称和角色，以便复用 postgres-data 卷。
       POSTGRES_DB: larkmesh
       POSTGRES_USER: larkmesh
       POSTGRES_PASSWORD: larkmesh

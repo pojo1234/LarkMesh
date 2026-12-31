@@ -22,14 +22,14 @@ export class BackgroundService {
   constructor(private readonly root: string, private readonly data: string, private readonly crashed: () => void, private readonly onNotice: (id:string)=>void) {}
 
   authorize(url: string, headers: Record<string, string>) {
-    if (this.origin && new URL(url).origin === this.origin) headers["X-LarkMesh-Token"] = this.token;
+    if (this.origin && new URL(url).origin === this.origin) headers["X-DoFinch-Token"] = this.token;
   }
 
   async start() {
     if (this.child) throw new Error("后台服务已经启动");
     this.token = randomBytes(32).toString("hex");
     const child = this.child = utilityProcess.fork(join(this.root, "apps/desktop/src/worker.js"), [], {
-      serviceName: "LarkMesh Runtime", cwd: this.root, stdio: "inherit",
+      serviceName: "DoFinch Runtime", cwd: this.root, stdio: "inherit",
     });
     try {
       await new Promise<void>((resolve, reject) => {
@@ -46,8 +46,8 @@ export class BackgroundService {
           if (this.child !== child) return;
           if (message.type === "notice") {
             if (!Notification.isSupported()) return;
-            const notice=new Notification({title:"LarkMesh", body:message.title});
-            notice.on("click",()=>{ if(this.child===child) this.onNotice(message.id); });
+            const notice = new Notification({ title: "松雀", body: message.title });
+            notice.on("click", () => { if (this.child === child) this.onNotice(message.id); });
             notice.show();
             return;
           }
@@ -97,7 +97,7 @@ export class BackgroundService {
     if (!this.origin || this.prompting) return;
     this.prompting = true;
     const origin = this.origin;
-    const headers = { "X-LarkMesh-Token": this.token, "Content-Type": "application/json" };
+    const headers = { "X-DoFinch-Token": this.token, "Content-Type": "application/json" };
     const endpoint = origin + "/admin/api/workspace/access";
     try {
       while (origin === this.origin) {
@@ -108,9 +108,9 @@ export class BackgroundService {
         const item = pending[0];
         if (!item || origin !== this.origin) break;
         const answer = await dialog.showMessageBox({
-          type: "warning", message: item.write ? "请求向工作区外写入文件" : "请求读取工作区外的内容",
+          type: "warning", message: item.write ? "允许松雀在工作区外写入文件吗？" : "允许松雀读取工作区外的内容吗？",
           detail: ["来源  " + item.origin, "目标  " + item.target, "授权目录  " + item.path,
-            "仅本次只允许当前操作。会话和长期授权覆盖整个目录及其子目录，长期授权适用于所有会话。"].join("\n\n"),
+            "「仅本次」只允许当前操作。其余授权覆盖整个目录及其子目录，「始终允许」适用于所有会话。"].join("\n\n"),
           buttons: ["拒绝", "仅本次", "本次会话", "始终允许"], defaultId: 0, cancelId: 0, noLink: true,
         });
         if (origin !== this.origin) break;

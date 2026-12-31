@@ -13,11 +13,11 @@ export function setupUpdates(install: () => Promise<void>) {
     try {
       const result = await autoUpdater.checkForUpdates();
       if (!result?.isUpdateAvailable) {
-        if (manual) await dialog.showMessageBox({ message: "当前已是最新版本", detail: app.getVersion() });
+        if (manual) await dialog.showMessageBox({ message: "松雀已是最新版本", detail: "DoFinch " + app.getVersion() });
         return;
       }
       const answer = await dialog.showMessageBox({
-        message: "发现新版本 " + result.updateInfo.version, detail: "下载后可以选择何时重启安装。",
+        message: "松雀有新版本可用", detail: "DoFinch " + result.updateInfo.version + " 下载完成后，可选择何时重启安装。",
         buttons: ["下载更新", "稍后"], cancelId: 1,
       });
       if (answer.response !== 0) return;

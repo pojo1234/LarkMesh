@@ -16,13 +16,13 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_DB: larkmesh_test
-          POSTGRES_USER: larkmesh
-          POSTGRES_PASSWORD: larkmesh
+          POSTGRES_DB: dofinch_test
+          POSTGRES_USER: dofinch
+          POSTGRES_PASSWORD: dofinch
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U larkmesh -d larkmesh_test"
+          --health-cmd "pg_isready -U dofinch -d dofinch_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -39,10 +39,10 @@ jobs:
 
       - name: Apply database migrations
         env:
-          DATABASE_URL: postgresql://larkmesh:larkmesh@127.0.0.1:5432/larkmesh_test
+          DATABASE_URL: postgresql://dofinch:dofinch@127.0.0.1:5432/dofinch_test
           DATABASE_SSL_MODE: disable
         run: corepack yarn db:init
 
       - run: corepack yarn run check
         env:
-          TEST_DATABASE_URL: postgresql://larkmesh:larkmesh@127.0.0.1:5432/larkmesh_test
+          TEST_DATABASE_URL: postgresql://dofinch:dofinch@127.0.0.1:5432/dofinch_test
